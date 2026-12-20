@@ -3,6 +3,7 @@ pub mod index;
 pub mod links;
 pub mod markdown;
 pub mod search;
+pub mod theme;
 
 use crate::config::{default_shelves, AppLanguage};
 use crate::domain::{
@@ -10,7 +11,9 @@ use crate::domain::{
     ShelfInfo, VaultSearchHit,
 };
 use crate::error::{CoreError, CoreResult};
-use crate::vault::bases::{render_home_markdown, render_shelf_base};
+use crate::vault::bases::{
+    render_home_markdown, render_shelf_base, BASE_VERSION_MARKER, HOME_VERSION_MARKER,
+};
 use crate::vault::index::CardIndex;
 use crate::vault::links::{card_wikilink, compute_symmetric_link_graph, wikilink_target};
 use crate::vault::markdown::{
@@ -119,9 +122,23 @@ impl VaultManager {
             self.ensure_shelf_files_unlocked(shelf)?;
         }
 
+        theme::ensure_themes_and_appearance(&self.vault_path)?;
+
         let home_path = self.vault_path.join("Главная.md");
-        if !home_path.exists() {
-            std::fs::write(&home_path, render_home_markdown(&shelves))?;
+        let should_write_home = if !home_path.exists() {
+            true
+        } else {
+            std::fs::read_to_string(&home_path)
+                .map(|existing| {
+                    !existing.contains(HOME_VERSION_MARKER)
+                        && existing.contains("# Secretar — Мои полки")
+                })
+                .unwrap_or(false)
+        };
+        if should_write_home {
+            let tmp = home_path.with_extension("md.tmp");
+            std::fs::write(&tmp, render_home_markdown(&shelves))?;
+            std::fs::rename(&tmp, &home_path)?;
         }
         Ok(())
     }
@@ -155,14 +172,16 @@ impl VaultManager {
         let needs_write = if !base_path.exists() {
             true
         } else {
-            // Upgrade older `.base` templates cleanly to include rating + bilingual status filters.
+            // Upgrade older `.base` templates cleanly to v2 poster showcase galleries.
             std::fs::read_to_string(&base_path)
-                .map(|text| !text.contains("note.rating") || !text.contains("\"watched\""))
+                .map(|text| !text.contains(BASE_VERSION_MARKER))
                 .unwrap_or(false)
         };
         if needs_write {
             let yaml = render_shelf_base(&shelf.name, &shelf.folder);
-            std::fs::write(&base_path, yaml)?;
+            let tmp = base_path.with_extension("base.tmp");
+            std::fs::write(&tmp, yaml)?;
+            std::fs::rename(&tmp, &base_path)?;
         }
         Ok(())
     }
@@ -1622,8 +1641,13 @@ mod tests {
         mgr.ensure_initialized().await.expect("init");
 
         let base_text = std::fs::read_to_string(vault_dir.join("Фильмы/Фильмы.base")).unwrap();
+        assert!(base_text.contains("🎬 Витрина"));
         assert!(base_text.contains("Хочу посмотреть"));
         assert!(base_text.contains("Просмотрено"));
+        assert!(vault_dir
+            .join(".obsidian/themes/Secretar Midnight Glass/theme.css")
+            .exists());
+        assert!(vault_dir.join(".obsidian/appearance.json").exists());
 
         // Create movie card via alias "Кино".
         let item = ExtractedItem {

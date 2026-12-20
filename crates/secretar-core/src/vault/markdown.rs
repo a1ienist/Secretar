@@ -473,7 +473,16 @@ fn parse_frontmatter(fm: &str, data: &mut ExistingCardData) {
                 }
             }
             "source_url" => data.source_url = non_empty(unquote_yaml(val)),
-            "cover" => data.cover_rel_path = non_empty(unquote_yaml(val)),
+            "cover" => {
+                let raw = unquote_yaml(val);
+                let cleaned = raw
+                    .trim()
+                    .strip_prefix("[[")
+                    .and_then(|s| s.strip_suffix("]]"))
+                    .map(|inner| inner.split('|').next().unwrap_or(inner).trim())
+                    .unwrap_or(raw.trim());
+                data.cover_rel_path = non_empty(cleaned.to_string());
+            }
             "file" => data.attachment_rel_path = non_empty(unquote_yaml(val)),
             "author_or_creator" => data.author_or_creator = non_empty(unquote_yaml(val)),
             "year" => data.year = val.parse::<u16>().ok(),

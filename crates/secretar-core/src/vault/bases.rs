@@ -1,16 +1,41 @@
 use crate::domain::ShelfInfo;
 
-/// Generate a valid Obsidian Bases (`.base`) YAML file for a shelf.
-/// Supports both Russian and English statuses (`просмотрено`/`watched`, `прочитано`/`read`).
+pub const BASE_VERSION_MARKER: &str = "# secretar-base-v2";
+pub const HOME_VERSION_MARKER: &str = "<!-- secretar-home-v2 -->";
+
+/// Generate a valid Obsidian Bases (`.base`) YAML file with a poster showcase gallery (`🎬 Витрина`),
+/// glass status pills (`✅ Просмотрено` / `📌 Не просмотрено`), and bilingual status filters.
 pub fn render_shelf_base(shelf_name: &str, folder: &str) -> String {
     let escaped_folder = folder.replace('\\', "\\\\").replace('"', "\\\"");
+    let lower = shelf_name.to_lowercase();
+
+    let status_pill_formula = if lower == "фильмы"
+        || lower == "movies"
+        || lower == "видео"
+        || lower == "videos"
+    {
+        r#"if(status == "просмотрено" || status == "watched", html("<span class=\"sg-pill sg-pill-done\">✅ Просмотрено</span>"), html("<span class=\"sg-pill sg-pill-todo\">📌 Не просмотрено</span>"))"#
+    } else if lower == "книги"
+        || lower == "books"
+        || lower == "статьи"
+        || lower == "articles"
+    {
+        r#"if(status == "прочитано" || status == "read", html("<span class=\"sg-pill sg-pill-done\">✅ Прочитано</span>"), html("<span class=\"sg-pill sg-pill-todo\">📌 Не прочитано</span>"))"#
+    } else {
+        r#"if(status == "готово" || status == "done" || status == "просмотрено" || status == "watched" || status == "прочитано" || status == "read", html("<span class=\"sg-pill sg-pill-done\">✅ " + status + "</span>"), html("<span class=\"sg-pill sg-pill-note\">📝 " + status + "</span>"))"#
+    };
+
     let header = format!(
-        r#"filters:
+        r##"{BASE_VERSION_MARKER}
+filters:
   and:
     - 'file.inFolder("{escaped_folder}")'
     - 'file.ext == "md"'
 
 formulas:
+  poster: 'if(file.embeds.length > 0, file.embeds[0], if(cover, link(cover), "#182236"))'
+  status_pill: '{status_pill_formula}'
+  meta_line: 'if(year || rating, html("<div class=\"sg-meta\">" + if(year, "<span class=\"sg-year\">" + year.toString() + "</span>", "") + if(rating, "<span class=\"sg-rating\">★ " + rating.toString() + "/10</span>", "") + "</div>"), "")'
   rating_stars: 'if(rating, "⭐️ " + rating.toString() + "/10", "")'
   status_badge: 'if(status == "просмотрено" || status == "watched" || status == "прочитано" || status == "read" || status == "готово" || status == "done" || status == "оценено" || status == "rated", "✅ " + status, "📌 " + status)'
   has_cover: 'if(cover, "🖼", "—")'
@@ -37,6 +62,12 @@ properties:
     displayName: "Теги"
   note.updated:
     displayName: "Обновлено"
+  formula.poster:
+    displayName: "Постер"
+  formula.status_pill:
+    displayName: "Статус"
+  formula.meta_line:
+    displayName: "Инфо"
   formula.rating_stars:
     displayName: "Оценка"
   formula.status_badge:
@@ -46,14 +77,31 @@ properties:
   formula.created_day:
     displayName: "Дата"
 
-"#
+"##
     );
 
-    let lower = shelf_name.to_lowercase();
     let views = if lower == "фильмы" || lower == "movies" {
         r#"views:
   - type: cards
-    name: "Хочу посмотреть"
+    name: "🎬 Витрина"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 1.48
+    cardSize: 220
+    sort:
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.status_pill
+      - formula.meta_line
+
+  - type: cards
+    name: "📌 Хочу посмотреть"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 1.48
+    cardSize: 220
     filters:
       and:
         - 'status != "просмотрено" && status != "watched"'
@@ -61,14 +109,16 @@ properties:
       - property: created
         direction: DESC
     order:
-      - cover
       - file.name
-      - year
-      - formula.status_badge
-      - summary
+      - formula.status_pill
+      - formula.meta_line
 
   - type: cards
-    name: "Просмотрено"
+    name: "✅ Просмотрено"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 1.48
+    cardSize: 220
     filters:
       and:
         - 'status == "просмотрено" || status == "watched"'
@@ -78,14 +128,12 @@ properties:
       - property: created
         direction: DESC
     order:
-      - cover
       - file.name
-      - formula.rating_stars
-      - year
-      - summary
+      - formula.status_pill
+      - formula.meta_line
 
   - type: table
-    name: "Все фильмы"
+    name: "📋 Таблица"
     sort:
       - property: rating
         direction: DESC
@@ -104,7 +152,25 @@ properties:
     } else if lower == "книги" || lower == "books" {
         r#"views:
   - type: cards
-    name: "Хочу прочитать"
+    name: "📚 Витрина"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 1.48
+    cardSize: 220
+    sort:
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.status_pill
+      - formula.meta_line
+
+  - type: cards
+    name: "📌 Хочу прочитать"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 1.48
+    cardSize: 220
     filters:
       and:
         - 'status != "прочитано" && status != "read"'
@@ -112,14 +178,16 @@ properties:
       - property: created
         direction: DESC
     order:
-      - cover
       - file.name
-      - author_or_creator
-      - formula.status_badge
-      - summary
+      - formula.status_pill
+      - formula.meta_line
 
   - type: cards
-    name: "Прочитано"
+    name: "✅ Прочитано"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 1.48
+    cardSize: 220
     filters:
       and:
         - 'status == "прочитано" || status == "read"'
@@ -129,14 +197,12 @@ properties:
       - property: created
         direction: DESC
     order:
-      - cover
       - file.name
-      - author_or_creator
-      - formula.rating_stars
-      - summary
+      - formula.status_pill
+      - formula.meta_line
 
   - type: table
-    name: "Все книги"
+    name: "📋 Таблица"
     sort:
       - property: rating
         direction: DESC
@@ -155,7 +221,25 @@ properties:
     } else if lower == "видео" || lower == "videos" {
         r#"views:
   - type: cards
-    name: "Посмотреть позже"
+    name: "🎥 Витрина"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 0.5625
+    cardSize: 260
+    sort:
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.status_pill
+      - formula.meta_line
+
+  - type: cards
+    name: "📌 Посмотреть позже"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 0.5625
+    cardSize: 260
     filters:
       and:
         - 'status != "просмотрено" && status != "watched"'
@@ -163,13 +247,16 @@ properties:
       - property: created
         direction: DESC
     order:
-      - cover
       - file.name
-      - author_or_creator
-      - formula.status_badge
+      - formula.status_pill
+      - formula.meta_line
 
   - type: cards
-    name: "Просмотрено"
+    name: "✅ Просмотрено"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 0.5625
+    cardSize: 260
     filters:
       and:
         - 'status == "просмотрено" || status == "watched"'
@@ -179,13 +266,12 @@ properties:
       - property: created
         direction: DESC
     order:
-      - cover
       - file.name
-      - formula.rating_stars
-      - author_or_creator
+      - formula.status_pill
+      - formula.meta_line
 
   - type: table
-    name: "Все видео"
+    name: "📋 Таблица"
     sort:
       - property: created
         direction: DESC
@@ -201,7 +287,25 @@ properties:
     } else if lower == "статьи" || lower == "articles" {
         r#"views:
   - type: cards
-    name: "Прочитать позже"
+    name: "📰 Витрина"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 0.65
+    cardSize: 240
+    sort:
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.status_pill
+      - formula.meta_line
+
+  - type: cards
+    name: "📌 Прочитать позже"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 0.65
+    cardSize: 240
     filters:
       and:
         - 'status != "прочитано" && status != "read"'
@@ -209,13 +313,16 @@ properties:
       - property: created
         direction: DESC
     order:
-      - cover
       - file.name
-      - formula.status_badge
-      - summary
+      - formula.status_pill
+      - formula.meta_line
 
   - type: cards
-    name: "Прочитано"
+    name: "✅ Прочитано"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 0.65
+    cardSize: 240
     filters:
       and:
         - 'status == "прочитано" || status == "read"'
@@ -225,13 +332,12 @@ properties:
       - property: created
         direction: DESC
     order:
-      - cover
       - file.name
-      - formula.rating_stars
-      - summary
+      - formula.status_pill
+      - formula.meta_line
 
   - type: table
-    name: "Все статьи"
+    name: "📋 Таблица"
     sort:
       - property: created
         direction: DESC
@@ -245,23 +351,24 @@ properties:
 "#
         .to_string()
     } else {
-        format!(
-            r#"views:
+        r#"views:
   - type: cards
-    name: "{shelf_name} — Карточки"
+    name: "✨ Витрина"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 0.7
+    cardSize: 240
     sort:
       - property: created
         direction: DESC
     order:
-      - cover
       - file.name
-      - formula.status_badge
-      - formula.rating_stars
+      - formula.status_pill
       - summary
       - formula.created_day
 
   - type: table
-    name: "{shelf_name} — Таблица"
+    name: "📋 Таблица"
     sort:
       - property: created
         direction: DESC
@@ -275,47 +382,128 @@ properties:
       - formula.has_cover
       - formula.created_day
 "#
-        )
+        .to_string()
     };
 
     format!("{header}{views}")
 }
 
-/// Generate the root `Главная.md` dashboard note linking to all shelves.
+fn shelf_icon(name: &str) -> &'static str {
+    let lower = name.to_lowercase();
+    if lower.contains("фильм") || lower.contains("movie") {
+        "🎬"
+    } else if lower.contains("книг") || lower.contains("book") {
+        "📚"
+    } else if lower.contains("видео") || lower.contains("video") {
+        "🎥"
+    } else if lower.contains("стат") || lower.contains("article") {
+        "📰"
+    } else if lower.contains("дневник") || lower.contains("diary") {
+        "📔"
+    } else {
+        "✨"
+    }
+}
+
+/// Generate the glass-styled `Главная.md` dashboard hub with clickable shelf tiles
+/// and embedded "What to watch" / "What to read" poster showcases.
 pub fn render_home_markdown(shelves: &[ShelfInfo]) -> String {
-    let mut out = String::from(
-        "---\ntitle: \"Главная\"\ntags:\n  - secretar\n  - dashboard\n---\n\n# Secretar — Мои полки\n\n",
+    let mut out = format!(
+        "---\ntitle: \"Главная\"\ncssclasses:\n  - secretar-dashboard\ntags:\n  - secretar\n  - dashboard\n---\n{HOME_VERSION_MARKER}\n\n# Secretar — Мои полки\n\n> [!shelves]\n"
     );
-    out.push_str("> [!tip] Как это работает\n> Отправляй голосовые, текст или ссылки Telegram-боту — он разберёт их и разложит карточки по полкам ниже. Если уже посмотрел фильм или прочитал книгу, просто скажи ему об этом и поставь оценку — он обновит существующую карточку. Для английского режима используй `/lang en`.\n\n");
-    out.push_str("## Полки\n\n");
+
     for shelf in shelves {
+        let icon = shelf_icon(&shelf.name);
         out.push_str(&format!(
-            "- [[{folder}/{name}.base|{name}]] — {desc}\n",
+            "> - {icon} **[[{folder}/{name}.base|{name}]]**<br>{desc}\n",
             folder = shelf.folder,
             name = shelf.name,
             desc = shelf.description
         ));
     }
+
+    out.push('\n');
+
+    if let Some(movies) = shelves.iter().find(|s| {
+        let l = s.name.to_lowercase();
+        l == "фильмы" || l == "movies"
+    }) {
+        out.push_str(&format!(
+            "## 🎬 Что посмотреть\n\n![[{folder}/{name}.base#📌 Хочу посмотреть]]\n\n",
+            folder = movies.folder,
+            name = movies.name
+        ));
+    }
+
+    if let Some(books) = shelves.iter().find(|s| {
+        let l = s.name.to_lowercase();
+        l == "книги" || l == "books"
+    }) {
+        out.push_str(&format!(
+            "## 📚 Что почитать\n\n![[{folder}/{name}.base#📌 Хочу прочитать]]\n\n",
+            folder = books.folder,
+            name = books.name
+        ));
+    }
+
+    out.push_str(
+        "> [!tip]- Темы оформления и подсказки\n\
+> Переключай стеклянные темы в **Настройки → Оформление → Темы**:\n\
+> - **Secretar Midnight Glass** — тёмное графитово-синее стекло (Apple TV+)\n\
+> - **Secretar Aurora Emerald** — северное сияние и изумрудное стекло\n\
+> - **Secretar Cinema Amber** — тёплый кинозал и дымчато-янтарное стекло\n\
+> - **Secretar Cyber Violet** — глубокий аметист и неоновое стекло\n\
+> - **Secretar Frost Light** — светлое «морозное» стекло (visionOS)\n\
+>\n\
+> Отправляй голосовые, текст, ссылки или файлы Telegram-боту — карточки, обложки и `[[связи]]` появятся здесь автоматически. Для английского режима: `/lang en`.\n",
+    );
+
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::default_shelves;
 
     #[test]
-    fn generated_movie_base_splits_bilingual_wishlist_and_watched() {
+    fn generated_movie_base_has_poster_showcase_and_pills() {
         let yaml = render_shelf_base("Фильмы", "Фильмы");
+        assert!(yaml.starts_with(BASE_VERSION_MARKER));
         assert!(yaml.contains("file.inFolder(\"Фильмы\")"));
+        assert!(yaml.contains("image: formula.poster"));
+        assert!(yaml.contains("imageAspectRatio: 1.48"));
+        assert!(yaml.contains("🎬 Витрина"));
+        assert!(yaml.contains("📌 Хочу посмотреть"));
+        assert!(yaml.contains("✅ Просмотрено"));
+        assert!(yaml.contains("status_pill"));
         assert!(yaml.contains("note.rating:"));
         assert!(yaml.contains("status == \"просмотрено\" || status == \"watched\""));
         assert!(yaml.contains("direction: DESC"));
     }
 
     #[test]
-    fn generated_diary_base_uses_cards_and_table() {
+    fn generated_video_base_uses_widescreen_aspect() {
+        let yaml = render_shelf_base("Видео", "Видео");
+        assert!(yaml.contains("imageAspectRatio: 0.5625"));
+        assert!(yaml.contains("🎥 Витрина"));
+    }
+
+    #[test]
+    fn generated_diary_base_uses_showcase_and_table() {
         let yaml = render_shelf_base("Дневник", "Дневник");
-        assert!(yaml.contains("Дневник — Карточки"));
-        assert!(yaml.contains("Дневник — Таблица"));
+        assert!(yaml.contains("✨ Витрина"));
+        assert!(yaml.contains("📋 Таблица"));
+    }
+
+    #[test]
+    fn generated_home_dashboard_uses_glass_classes_and_embeds() {
+        let md = render_home_markdown(&default_shelves());
+        assert!(md.contains("secretar-dashboard"));
+        assert!(md.contains(HOME_VERSION_MARKER));
+        assert!(md.contains("> [!shelves]"));
+        assert!(md.contains("![[Фильмы/Фильмы.base#📌 Хочу посмотреть]]"));
+        assert!(md.contains("Secretar Midnight Glass"));
+        assert!(md.contains("Secretar Frost Light"));
     }
 }
