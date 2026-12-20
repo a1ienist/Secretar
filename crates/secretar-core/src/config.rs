@@ -117,6 +117,8 @@ pub struct SecretarConfig {
     pub stt: SttConfig,
     #[serde(default)]
     pub enrichment: EnrichmentConfig,
+    #[serde(default)]
+    pub books: BooksConfig,
 }
 
 impl SecretarConfig {
@@ -297,6 +299,77 @@ impl Default for EnrichmentConfig {
     }
 }
 
+/// Protocol used by a user-configured book catalog API source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BookSourceKind {
+    Opds,
+    Json,
+}
+
+/// User-configured book library API source (e.g. personal Calibre-Web/Kavita/Komga OPDS or custom JSON REST API).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct BookSourceConfig {
+    pub name: String,
+    pub kind: BookSourceKind,
+    /// Catalog feed URL or search endpoint template (supports `{query}` / `{searchTerms}`).
+    pub url: String,
+    /// Optional download URL template for REST JSON APIs whose search returns an item `id` (supports `{id}`).
+    #[serde(default)]
+    pub download_url_template: Option<String>,
+    /// Optional Bearer token or custom `Header-Name: value` header (never logged).
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl fmt::Debug for BookSourceConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BookSourceConfig")
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("url", &self.url)
+            .field("download_url_template", &self.download_url_template)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("enabled", &self.enabled)
+            .finish()
+    }
+}
+
+/// Book catalog search & 1-tap download configuration for Telegram and core.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BooksConfig {
+    #[serde(default = "default_true")]
+    pub enable_gutenberg: bool,
+    #[serde(default = "default_true")]
+    pub enable_openlibrary: bool,
+    #[serde(default = "default_books_timeout")]
+    pub timeout_secs: u64,
+    #[serde(default = "default_max_book_download_mb")]
+    pub max_download_mb: u64,
+    #[serde(default)]
+    pub sources: Vec<BookSourceConfig>,
+}
+
+impl Default for BooksConfig {
+    fn default() -> Self {
+        Self {
+            enable_gutenberg: true,
+            enable_openlibrary: true,
+            timeout_secs: default_books_timeout(),
+            max_download_mb: default_max_book_download_mb(),
+            sources: Vec::new(),
+        }
+    }
+}
+
 /// Built-in default shelves initialized inside every fresh Obsidian Vault.
 pub fn default_shelves() -> Vec<ShelfInfo> {
     vec![
@@ -456,6 +529,14 @@ fn default_enrich_timeout() -> u64 {
     10
 }
 
+fn default_books_timeout() -> u64 {
+    25
+}
+
+fn default_max_book_download_mb() -> u64 {
+    50
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,5 +549,54 @@ mod tests {
         assert_eq!("ru".parse::<AppLanguage>().unwrap(), AppLanguage::Ru);
         assert_eq!("русский".parse::<AppLanguage>().unwrap(), AppLanguage::Ru);
         assert!("de".parse::<AppLanguage>().is_err());
+    }
+
+    #[test]
+    fn parses_books_config_defaults_and_sources() {
+        let default_cfg = BooksConfig::default();
+        assert!(default_cfg.enable_gutenberg);
+        assert!(default_cfg.enable_openlibrary);
+        assert_eq!(default_cfg.timeout_secs, 25);
+        assert_eq!(default_cfg.max_download_mb, 50);
+        assert!(default_cfg.sources.is_empty());
+
+        let raw = r#"
+[telegram]
+allowed_user_ids = [1]
+[vault]
+vault_path = "v"
+data_dir = "d"
+[books]
+enable_gutenberg = false
+timeout_secs = 15
+max_download_mb = 40
+[[books.sources]]
+name = "My OPDS"
+kind = "opds"
+url = "https://books.example.com/opds"
+username = "reader"
+password = "secret"
+[[books.sources]]
+name = "My JSON API"
+kind = "json"
+url = "http://127.0.0.1:8000/api/books?q={query}"
+download_url_template = "http://127.0.0.1:8000/api/books/{id}/download"
+token = "tok123"
+"#;
+        let parsed: SecretarConfig = toml::from_str(raw).unwrap();
+        assert!(!parsed.books.enable_gutenberg);
+        assert!(parsed.books.enable_openlibrary);
+        assert_eq!(parsed.books.timeout_secs, 15);
+        assert_eq!(parsed.books.max_download_mb, 40);
+        assert_eq!(parsed.books.sources.len(), 2);
+        assert_eq!(parsed.books.sources[0].kind, BookSourceKind::Opds);
+        assert!(parsed.books.sources[0].enabled);
+        assert_eq!(parsed.books.sources[1].kind, BookSourceKind::Json);
+        assert_eq!(
+            parsed.books.sources[1].download_url_template.as_deref(),
+            Some("http://127.0.0.1:8000/api/books/{id}/download")
+        );
+        let dbg = format!("{:?}", parsed.books.sources[0]);
+        assert!(!dbg.contains("secret"));
     }
 }

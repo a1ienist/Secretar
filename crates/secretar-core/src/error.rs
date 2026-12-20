@@ -30,6 +30,9 @@ pub enum CoreError {
     #[error("queue error: {0}")]
     Queue(String),
 
+    #[error("book catalog error: {0}")]
+    Catalog(String),
+
     #[error("not found: {0}")]
     NotFound(String),
 }

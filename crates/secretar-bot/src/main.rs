@@ -12,7 +12,9 @@ use scheduler::{spawn_scheduler, AppState};
 use secretar_core::enrich::HybridEnricher;
 use secretar_core::llm::build_llm_provider;
 use secretar_core::stt::build_transcriber;
-use secretar_core::{QueueStore, SecretarConfig, SecretarPipeline, VaultManager};
+use secretar_core::{
+    HybridBookCatalog, QueueStore, SecretarConfig, SecretarPipeline, VaultManager,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -67,6 +69,7 @@ async fn main() -> Result<()> {
 
     let msg_links = Arc::new(MessageCardMap::new(&config.vault.data_dir));
     let burst_buffer = Arc::new(BurstBuffer::new());
+    let book_catalog = Arc::new(HybridBookCatalog::new(config.books.clone()));
 
     let bot = Bot::new(config.telegram.bot_token.clone());
     let state = AppState {
@@ -78,6 +81,8 @@ async fn main() -> Result<()> {
         msg_links,
         burst_buffer,
         pending_questions: Arc::new(Mutex::new(HashMap::new())),
+        pending_book_downloads: Arc::new(Mutex::new(HashMap::new())),
+        book_catalog,
         pipeline,
         queue,
         vault,
