@@ -1,6 +1,6 @@
 pub mod whisper_cli;
 
-use crate::config::{SttBackendKind, SttConfig};
+use crate::config::{AppLanguage, SttBackendKind, SttConfig};
 use crate::error::CoreResult;
 use async_trait::async_trait;
 use std::path::Path;
@@ -11,8 +11,8 @@ use std::sync::Arc;
 pub trait Transcriber: Send + Sync {
     fn name(&self) -> &str;
 
-    /// Transcribe an audio file to plain text, releasing VRAM when done.
-    async fn transcribe(&self, audio_path: &Path) -> CoreResult<String>;
+    /// Transcribe an audio file to plain text using `lang`, releasing VRAM when done.
+    async fn transcribe(&self, audio_path: &Path, lang: AppLanguage) -> CoreResult<String>;
 }
 
 /// Construct the configured `Transcriber` implementation.

@@ -60,8 +60,51 @@ pub enum SttBackendKind {
     WhisperCli,
 }
 
+/// Active UI, STT, LLM, and enrichment language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLanguage {
+    #[default]
+    Ru,
+    En,
+}
+
+impl AppLanguage {
+    pub fn whisper_code(self) -> &'static str {
+        match self {
+            Self::Ru => "ru",
+            Self::En => "en",
+        }
+    }
+}
+
+impl fmt::Display for AppLanguage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ru => write!(f, "ru"),
+            Self::En => write!(f, "en"),
+        }
+    }
+}
+
+impl FromStr for AppLanguage {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_lowercase().as_str() {
+            "ru" | "rus" | "russian" | "рус" | "русский" => Ok(Self::Ru),
+            "en" | "eng" | "english" | "англ" | "английский" => Ok(Self::En),
+            other => Err(CoreError::Config(format!(
+                "unknown language '{other}' (expected: ru, en)"
+            ))),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecretarConfig {
+    #[serde(default)]
+    pub language: AppLanguage,
     pub telegram: TelegramConfig,
     pub vault: VaultConfig,
     #[serde(default)]
@@ -404,4 +447,19 @@ fn default_language() -> String {
 
 fn default_enrich_timeout() -> u64 {
     10
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_app_language_aliases() {
+        assert_eq!("en".parse::<AppLanguage>().unwrap(), AppLanguage::En);
+        assert_eq!("English".parse::<AppLanguage>().unwrap(), AppLanguage::En);
+        assert_eq!("англ".parse::<AppLanguage>().unwrap(), AppLanguage::En);
+        assert_eq!("ru".parse::<AppLanguage>().unwrap(), AppLanguage::Ru);
+        assert_eq!("русский".parse::<AppLanguage>().unwrap(), AppLanguage::Ru);
+        assert!("de".parse::<AppLanguage>().is_err());
+    }
 }

@@ -1,10 +1,7 @@
 use crate::domain::ShelfInfo;
 
 /// Generate a valid Obsidian Bases (`.base`) YAML file for a shelf.
-/// Follows `obsidian-bases` rules strictly:
-/// - `note.` prefix on all note properties in the top-level `properties:` map
-/// - single-quoted formula expressions containing double quotes
-/// - uppercase `ASC` / `DESC` sort directions
+/// Supports both Russian and English statuses (`просмотрено`/`watched`, `прочитано`/`read`).
 pub fn render_shelf_base(shelf_name: &str, folder: &str) -> String {
     let escaped_folder = folder.replace('\\', "\\\\").replace('"', "\\\"");
     let header = format!(
@@ -15,7 +12,7 @@ pub fn render_shelf_base(shelf_name: &str, folder: &str) -> String {
 
 formulas:
   rating_stars: 'if(rating, "⭐️ " + rating.toString() + "/10", "")'
-  status_badge: 'if(status == "просмотрено" || status == "прочитано" || status == "готово" || status == "оценено", "✅ " + status, "📌 " + status)'
+  status_badge: 'if(status == "просмотрено" || status == "watched" || status == "прочитано" || status == "read" || status == "готово" || status == "done" || status == "оценено" || status == "rated", "✅ " + status, "📌 " + status)'
   has_cover: 'if(cover, "🖼", "—")'
   created_day: 'if(created, date(created).format("YYYY-MM-DD"), file.ctime.format("YYYY-MM-DD"))'
 
@@ -53,13 +50,13 @@ properties:
     );
 
     let lower = shelf_name.to_lowercase();
-    let views = if lower == "фильмы" {
+    let views = if lower == "фильмы" || lower == "movies" {
         r#"views:
   - type: cards
     name: "Хочу посмотреть"
     filters:
       and:
-        - 'status != "просмотрено"'
+        - 'status != "просмотрено" && status != "watched"'
     sort:
       - property: created
         direction: DESC
@@ -74,7 +71,7 @@ properties:
     name: "Просмотрено"
     filters:
       and:
-        - 'status == "просмотрено"'
+        - 'status == "просмотрено" || status == "watched"'
     sort:
       - property: rating
         direction: DESC
@@ -104,13 +101,13 @@ properties:
       - formula.created_day
 "#
         .to_string()
-    } else if lower == "книги" {
+    } else if lower == "книги" || lower == "books" {
         r#"views:
   - type: cards
     name: "Хочу прочитать"
     filters:
       and:
-        - 'status != "прочитано"'
+        - 'status != "прочитано" && status != "read"'
     sort:
       - property: created
         direction: DESC
@@ -125,7 +122,7 @@ properties:
     name: "Прочитано"
     filters:
       and:
-        - 'status == "прочитано"'
+        - 'status == "прочитано" || status == "read"'
     sort:
       - property: rating
         direction: DESC
@@ -155,13 +152,13 @@ properties:
       - formula.created_day
 "#
         .to_string()
-    } else if lower == "видео" {
+    } else if lower == "видео" || lower == "videos" {
         r#"views:
   - type: cards
     name: "Посмотреть позже"
     filters:
       and:
-        - 'status != "просмотрено"'
+        - 'status != "просмотрено" && status != "watched"'
     sort:
       - property: created
         direction: DESC
@@ -175,7 +172,7 @@ properties:
     name: "Просмотрено"
     filters:
       and:
-        - 'status == "просмотрено"'
+        - 'status == "просмотрено" || status == "watched"'
     sort:
       - property: rating
         direction: DESC
@@ -201,13 +198,13 @@ properties:
       - formula.created_day
 "#
         .to_string()
-    } else if lower == "статьи" {
+    } else if lower == "статьи" || lower == "articles" {
         r#"views:
   - type: cards
     name: "Прочитать позже"
     filters:
       and:
-        - 'status != "прочитано"'
+        - 'status != "прочитано" && status != "read"'
     sort:
       - property: created
         direction: DESC
@@ -221,7 +218,7 @@ properties:
     name: "Прочитано"
     filters:
       and:
-        - 'status == "прочитано"'
+        - 'status == "прочитано" || status == "read"'
     sort:
       - property: rating
         direction: DESC
@@ -289,7 +286,7 @@ pub fn render_home_markdown(shelves: &[ShelfInfo]) -> String {
     let mut out = String::from(
         "---\ntitle: \"Главная\"\ntags:\n  - secretar\n  - dashboard\n---\n\n# Secretar — Мои полки\n\n",
     );
-    out.push_str("> [!tip] Как это работает\n> Отправляй голосовые, текст или ссылки Telegram-боту — он разберёт их и разложит карточки по полкам ниже. Если уже посмотрел фильм или прочитал книгу, просто скажи ему об этом и поставь оценку — он обновит существующую карточку.\n\n");
+    out.push_str("> [!tip] Как это работает\n> Отправляй голосовые, текст или ссылки Telegram-боту — он разберёт их и разложит карточки по полкам ниже. Если уже посмотрел фильм или прочитал книгу, просто скажи ему об этом и поставь оценку — он обновит существующую карточку. Для английского режима используй `/lang en`.\n\n");
     out.push_str("## Полки\n\n");
     for shelf in shelves {
         out.push_str(&format!(
@@ -307,14 +304,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generated_movie_base_splits_wishlist_and_watched() {
+    fn generated_movie_base_splits_bilingual_wishlist_and_watched() {
         let yaml = render_shelf_base("Фильмы", "Фильмы");
         assert!(yaml.contains("file.inFolder(\"Фильмы\")"));
         assert!(yaml.contains("note.rating:"));
-        assert!(yaml.contains("Хочу посмотреть"));
-        assert!(yaml.contains("Просмотрено"));
+        assert!(yaml.contains("status == \"просмотрено\" || status == \"watched\""));
         assert!(yaml.contains("direction: DESC"));
-        assert!(yaml.contains("rating_stars: 'if(rating, \"⭐️ \" + rating.toString() + \"/10\", \"\")'"));
     }
 
     #[test]

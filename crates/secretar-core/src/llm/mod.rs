@@ -3,7 +3,7 @@ pub mod openai_compat;
 pub mod parser;
 pub mod prompt;
 
-use crate::config::{LlmBackendKind, LlmConfig};
+use crate::config::{AppLanguage, LlmBackendKind, LlmConfig};
 use crate::domain::{ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo};
 use crate::error::CoreResult;
 use async_trait::async_trait;
@@ -21,6 +21,7 @@ pub trait LlmProvider: Send + Sync {
         raw_text: &str,
         shelves: &[ShelfInfo],
         existing_cards: &[CardIndexEntry],
+        lang: AppLanguage,
     ) -> CoreResult<ExtractionBatch>;
 
     /// Build a rich structured knowledge digest from fetched article text.
@@ -29,6 +30,7 @@ pub trait LlmProvider: Send + Sync {
         topic: &str,
         article_title: &str,
         article_text: &str,
+        lang: AppLanguage,
     ) -> CoreResult<ArticleDigest>;
 
     /// Unload the model / stop any managed server process so VRAM returns to 0 MB.

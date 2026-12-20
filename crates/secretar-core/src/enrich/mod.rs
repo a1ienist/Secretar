@@ -1,4 +1,4 @@
-use crate::config::EnrichmentConfig;
+use crate::config::{AppLanguage, EnrichmentConfig};
 use crate::domain::{EnrichedMetadata, ExtractedItem};
 use async_trait::async_trait;
 use reqwest::Client;
@@ -14,15 +14,15 @@ const USER_AGENT: &str = "Secretar/0.1 (https://github.com/a1ienist/Secretar; pe
 /// Implementations MUST never fail card creation when offline or rate-limited.
 #[async_trait]
 pub trait Enricher: Send + Sync {
-    async fn enrich(&self, item: &ExtractedItem) -> EnrichedMetadata;
+    async fn enrich(&self, item: &ExtractedItem, lang: AppLanguage) -> EnrichedMetadata;
 
     /// Download a remote cover image locally into `dest_dir`, returning the saved filename.
     async fn download_cover(&self, url: &str, dest_dir: &Path, stem: &str) -> Option<String>;
 }
 
 /// Hybrid enricher supporting YouTube oEmbed, generic HTML OpenGraph + full-text reader,
-/// keyless CyberLeninka Russian article search, Russian/English Wikipedia (summaries + full text),
-/// OpenLibrary, and optional TMDB movies — with graceful offline fallback.
+/// keyless Russian article search (CyberLeninka), keyless English article search (OpenAlex + DOAJ),
+/// bilingual Wikipedia (summaries + full analytical text), OpenLibrary, and optional TMDB.
 pub struct HybridEnricher {
     enabled: bool,
     tmdb_api_key: Option<String>,
@@ -121,6 +121,80 @@ struct CyberLeninkaHit {
 }
 
 #[derive(Deserialize)]
+struct OpenAlexResponse {
+    #[serde(default)]
+    results: Vec<OpenAlexWork>,
+}
+
+#[derive(Deserialize)]
+struct OpenAlexWork {
+    title: Option<String>,
+    publication_year: Option<u16>,
+    doi: Option<String>,
+    #[serde(default)]
+    authorships: Vec<OpenAlexAuthorship>,
+    open_access: Option<OpenAlexOa>,
+    primary_location: Option<OpenAlexLocation>,
+    abstract_inverted_index: Option<HashMap<String, Vec<usize>>>,
+}
+
+#[derive(Deserialize)]
+struct OpenAlexAuthorship {
+    author: Option<OpenAlexAuthor>,
+}
+
+#[derive(Deserialize)]
+struct OpenAlexAuthor {
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OpenAlexOa {
+    oa_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OpenAlexLocation {
+    landing_page_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DoajResponse {
+    #[serde(default)]
+    results: Vec<DoajResult>,
+}
+
+#[derive(Deserialize)]
+struct DoajResult {
+    #[serde(default)]
+    bibjson: DoajBibJson,
+}
+
+#[derive(Default, Deserialize)]
+struct DoajBibJson {
+    title: Option<String>,
+    year: Option<String>,
+    #[serde(rename = "abstract")]
+    summary: Option<String>,
+    #[serde(default)]
+    author: Vec<DoajAuthor>,
+    #[serde(default)]
+    link: Vec<DoajLink>,
+}
+
+#[derive(Deserialize)]
+struct DoajAuthor {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DoajLink {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct OpenLibraryResponse {
     docs: Vec<OpenLibraryDoc>,
 }
@@ -201,6 +275,238 @@ impl HybridEnricher {
         })
     }
 
+    async fn try_fetch_html_body(&self, url: &str) -> Option<(String, Option<String>)> {
+        let lower = url.to_lowercase();
+        if !lower.starts_with("http") || lower.split('?').next().unwrap_or("").ends_with(".pdf") {
+            return None;
+        }
+        let resp = self.client.get(url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let ctype = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_lowercase();
+        if !ctype.is_empty() && !ctype.contains("html") {
+            return None;
+        }
+        let html = resp.text().await.ok()?;
+        let meta = parse_html_metadata(&html);
+        let body = extract_html_article_text(&html, 10_000);
+        Some((body, meta.image))
+    }
+
+    async fn enrich_openalex(&self, raw_query: &str) -> Option<EnrichedMetadata> {
+        let cleaned = clean_search_query(raw_query);
+        if cleaned.is_empty() {
+            return None;
+        }
+        let url = format!(
+            "https://api.openalex.org/works?search={}&filter=language:en&per-page=6",
+            percent_encode(&cleaned)
+        );
+        let resp = self.client.get(&url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let parsed: OpenAlexResponse = resp.json().await.ok()?;
+        let best = parsed
+            .results
+            .into_iter()
+            .filter_map(|w| {
+                let title = w.title.as_deref()?.trim().to_string();
+                if title.is_empty() {
+                    return None;
+                }
+                let abstract_text = w
+                    .abstract_inverted_index
+                    .as_ref()
+                    .map(reconstruct_openalex_abstract)
+                    .unwrap_or_default();
+                let word_count = abstract_text.split_whitespace().count();
+                let oa_url = w.open_access.as_ref().and_then(|oa| oa.oa_url.clone());
+                let landing = w
+                    .primary_location
+                    .as_ref()
+                    .and_then(|l| l.landing_page_url.clone());
+                let source_url = oa_url.clone().or(landing).or_else(|| w.doi.clone());
+                let mut score: i32 = 0;
+                if word_count >= 40 {
+                    score += 30;
+                } else if word_count >= 15 {
+                    score += 12;
+                }
+                if oa_url.is_some() {
+                    score += 10;
+                }
+                if source_url.is_some() {
+                    score += 8;
+                }
+                if let Some(y) = w.publication_year {
+                    if y >= 2015 {
+                        score += 5;
+                    }
+                }
+                Some((score, w, title, abstract_text, source_url))
+            })
+            .max_by_key(|(s, ..)| *s)?;
+
+        let (_, work, title, abstract_text, source_url) = best;
+        let authors = work
+            .authorships
+            .into_iter()
+            .filter_map(|a| a.author.and_then(|au| au.display_name))
+            .take(4)
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let short_desc = match (work.publication_year, authors.is_empty()) {
+            (Some(y), false) => format!("Research article ({y}), {authors}"),
+            (Some(y), true) => format!("Research article ({y})"),
+            (None, false) => format!("Research article, {authors}"),
+            (None, true) => "Research article (OpenAlex)".to_string(),
+        };
+
+        let mut full_text = abstract_text.clone();
+        let mut cover_url = None;
+        if let Some(ref link) = source_url {
+            if let Some((body, img)) = self.try_fetch_html_body(link).await {
+                if cover_url.is_none() {
+                    cover_url = img;
+                }
+                if body.chars().count() > 200 {
+                    full_text = if full_text.is_empty() {
+                        body
+                    } else {
+                        format!("{full_text}\n\n{body}")
+                    };
+                }
+            }
+        }
+
+        if full_text.is_empty() && source_url.is_none() {
+            return None;
+        }
+
+        info!(title = %title, chars = full_text.chars().count(), "found OpenAlex English article");
+        Some(EnrichedMetadata {
+            title: Some(title),
+            description: Some(short_desc.clone()),
+            short_description: Some(short_desc),
+            extract: if abstract_text.is_empty() {
+                None
+            } else {
+                Some(abstract_text)
+            },
+            full_text: if full_text.is_empty() {
+                None
+            } else {
+                Some(full_text)
+            },
+            cover_url,
+            author_or_creator: if authors.is_empty() {
+                None
+            } else {
+                Some(authors)
+            },
+            year: work.publication_year,
+            source_url,
+            aliases: Vec::new(),
+        })
+    }
+
+    async fn enrich_doaj(&self, raw_query: &str) -> Option<EnrichedMetadata> {
+        let cleaned = clean_search_query(raw_query);
+        if cleaned.is_empty() {
+            return None;
+        }
+        let url = format!(
+            "https://doaj.org/api/search/articles/{}?pageSize=4",
+            percent_encode(&cleaned)
+        );
+        let resp = self.client.get(&url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let parsed: DoajResponse = resp.json().await.ok()?;
+        let best = parsed
+            .results
+            .into_iter()
+            .map(|r| r.bibjson)
+            .filter(|b| b.title.as_deref().map(|t| !t.trim().is_empty()).unwrap_or(false))
+            .max_by_key(|b| b.summary.as_deref().map(|s| s.len()).unwrap_or(0))?;
+
+        let title = best.title?.trim().to_string();
+        let abstract_text = best
+            .summary
+            .map(|s| clean_inline_html(&s))
+            .unwrap_or_default();
+        let year = best.year.and_then(|y| y.trim().parse::<u16>().ok());
+        let authors = best
+            .author
+            .into_iter()
+            .filter_map(|a| a.name)
+            .take(4)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source_url = best
+            .link
+            .into_iter()
+            .find(|l| l.kind.as_deref() == Some("fulltext"))
+            .and_then(|l| l.url);
+
+        let short_desc = match (year, authors.is_empty()) {
+            (Some(y), false) => format!("Open-access article ({y}), {authors}"),
+            (Some(y), true) => format!("Open-access article ({y})"),
+            (None, false) => format!("Open-access article, {authors}"),
+            (None, true) => "Open-access article (DOAJ)".to_string(),
+        };
+
+        let mut full_text = abstract_text.clone();
+        let mut cover_url = None;
+        if let Some(ref link) = source_url {
+            if let Some((body, img)) = self.try_fetch_html_body(link).await {
+                cover_url = img;
+                if body.chars().count() > 200 {
+                    full_text = if full_text.is_empty() {
+                        body
+                    } else {
+                        format!("{full_text}\n\n{body}")
+                    };
+                }
+            }
+        }
+
+        info!(title = %title, chars = full_text.chars().count(), "found DOAJ English article");
+        Some(EnrichedMetadata {
+            title: Some(title),
+            description: Some(short_desc.clone()),
+            short_description: Some(short_desc),
+            extract: if abstract_text.is_empty() {
+                None
+            } else {
+                Some(abstract_text)
+            },
+            full_text: if full_text.is_empty() {
+                None
+            } else {
+                Some(full_text)
+            },
+            cover_url,
+            author_or_creator: if authors.is_empty() {
+                None
+            } else {
+                Some(authors)
+            },
+            year,
+            source_url,
+            aliases: Vec::new(),
+        })
+    }
+
     async fn enrich_cyberleninka(&self, raw_query: &str) -> Option<EnrichedMetadata> {
         let cleaned = clean_search_query(raw_query);
         if cleaned.is_empty() {
@@ -273,7 +579,6 @@ impl HybridEnricher {
             if page_resp.status().is_success() {
                 if let Ok(html) = page_resp.text().await {
                     let meta = parse_html_metadata(&html);
-                    // CyberLeninka og images are generic social cards; prefer topic cover later if none.
                     if let Some(img) = meta.image {
                         if !img.contains("/og") {
                             cover_url = Some(img);
@@ -319,19 +624,32 @@ impl HybridEnricher {
         })
     }
 
-    async fn enrich_wikipedia_article(&self, raw_query: &str) -> Option<EnrichedMetadata> {
+    async fn enrich_wikipedia_article(
+        &self,
+        raw_query: &str,
+        lang: AppLanguage,
+    ) -> Option<EnrichedMetadata> {
         let cleaned = clean_search_query(raw_query);
         if cleaned.is_empty() {
             return None;
         }
-        let (lang, page_title) = match self.wiki_search_title("ru", &cleaned, None).await {
-            Some(t) => ("ru", t),
-            None => ("en", self.wiki_search_title("en", &cleaned, None).await?),
+        let (primary, secondary) = match lang {
+            AppLanguage::Ru => ("ru", "en"),
+            AppLanguage::En => ("en", "ru"),
         };
-        let mut meta = self.wiki_fetch_summary(lang, &page_title, &cleaned).await?;
+        let (wiki_lang, page_title) = match self.wiki_search_title(primary, &cleaned, None).await {
+            Some(t) => (primary, t),
+            None => (
+                secondary,
+                self.wiki_search_title(secondary, &cleaned, None).await?,
+            ),
+        };
+        let mut meta = self
+            .wiki_fetch_summary(wiki_lang, &page_title, &cleaned)
+            .await?;
 
         let extract_url = format!(
-            "https://{lang}.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles={}&format=json",
+            "https://{wiki_lang}.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles={}&format=json",
             percent_encode(&page_title)
         );
         if let Ok(resp) = self.client.get(&extract_url).send().await {
@@ -418,19 +736,23 @@ impl HybridEnricher {
     async fn enrich_wikipedia(
         &self,
         query: &str,
+        lang: AppLanguage,
         hint_ru: Option<&str>,
         hint_en: Option<&str>,
     ) -> Option<EnrichedMetadata> {
-        let ru = self.wiki_lookup_lang("ru", query, hint_ru).await;
-        if let Some(mut meta) = ru {
+        let (first, first_hint, second, second_hint) = match lang {
+            AppLanguage::Ru => ("ru", hint_ru, "en", hint_en),
+            AppLanguage::En => ("en", hint_en, "ru", hint_ru),
+        };
+        if let Some(mut meta) = self.wiki_lookup_lang(first, query, first_hint).await {
             if meta.cover_url.is_none() {
-                if let Some(en) = self.wiki_lookup_lang("en", query, hint_en).await {
-                    merge_missing_metadata(&mut meta, en);
+                if let Some(alt) = self.wiki_lookup_lang(second, query, second_hint).await {
+                    merge_missing_metadata(&mut meta, alt);
                 }
             }
             return Some(meta);
         }
-        self.wiki_lookup_lang("en", query, hint_en).await
+        self.wiki_lookup_lang(second, query, second_hint).await
     }
 
     async fn enrich_book_openlibrary(&self, title: &str) -> Option<EnrichedMetadata> {
@@ -457,9 +779,18 @@ impl HybridEnricher {
         })
     }
 
-    async fn enrich_movie_tmdb(&self, title: &str, api_key: &str) -> Option<EnrichedMetadata> {
+    async fn enrich_movie_tmdb(
+        &self,
+        title: &str,
+        api_key: &str,
+        lang: AppLanguage,
+    ) -> Option<EnrichedMetadata> {
+        let tmdb_lang = match lang {
+            AppLanguage::Ru => "ru-RU",
+            AppLanguage::En => "en-US",
+        };
         let api = format!(
-            "https://api.themoviedb.org/3/search/movie?api_key={}&language=ru-RU&query={}",
+            "https://api.themoviedb.org/3/search/movie?api_key={}&language={tmdb_lang}&query={}",
             percent_encode(api_key),
             percent_encode(title)
         );
@@ -487,6 +818,22 @@ impl HybridEnricher {
             ..Default::default()
         })
     }
+}
+
+/// Reconstruct an OpenAlex abstract string from its inverted token index.
+pub fn reconstruct_openalex_abstract(index: &HashMap<String, Vec<usize>>) -> String {
+    let mut positions: Vec<(usize, &str)> = Vec::new();
+    for (word, idxs) in index {
+        for &pos in idxs {
+            positions.push((pos, word.as_str()));
+        }
+    }
+    positions.sort_by_key(|(pos, _)| *pos);
+    positions
+        .into_iter()
+        .map(|(_, w)| w)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn pick_best_cyberleninka_hit(
@@ -569,8 +916,12 @@ fn pick_analytical_wiki_text(full: &str, max_chars: usize) -> String {
             || hl.contains("эстетик")
             || hl.contains("восприяти")
             || hl.contains("themes")
+            || hl.contains("morality")
+            || hl.contains("psychology")
+            || hl.contains("society")
             || hl.contains("analysis")
             || hl.contains("cultural")
+            || hl.contains("reception")
             || hl.contains("legacy");
         if interesting {
             analytical.push_str(&format!("## {heading}\n\n{trimmed}\n\n"));
@@ -598,9 +949,10 @@ fn pick_analytical_wiki_text(full: &str, max_chars: usize) -> String {
     combined.chars().take(max_chars).collect()
 }
 
-/// Remove boilerplate request phrases from an article search query.
+/// Remove Russian & English boilerplate request phrases from an article search query.
 pub fn clean_search_query(raw: &str) -> String {
     const STOP: &[&str] = &[
+        // Russian
         "найди",
         "поищи",
         "добавь",
@@ -628,12 +980,39 @@ pub fn clean_search_query(raw: &str) -> String {
         "про",
         "и",
         "для",
+        // English
+        "find",
+        "search",
+        "lookup",
+        "me",
+        "some",
+        "any",
+        "please",
+        "add",
+        "save",
+        "put",
+        "article",
+        "articles",
+        "paper",
+        "essay",
+        "shelf",
+        "about",
+        "on",
+        "of",
+        "for",
+        "to",
+        "the",
+        "an",
+        "a",
+        "and",
     ];
     let tokens: Vec<String> = raw
         .split_whitespace()
         .map(|w| {
-            w.trim_matches(|c: char| matches!(c, ',' | '.' | '!' | '?' | '"' | '\'' | '«' | '»' | ':' | ';'))
-                .to_string()
+            w.trim_matches(|c: char| {
+                matches!(c, ',' | '.' | '!' | '?' | '"' | '\'' | '«' | '»' | ':' | ';')
+            })
+            .to_string()
         })
         .filter(|w| !w.is_empty() && !STOP.contains(&w.to_lowercase().as_str()))
         .collect();
@@ -853,7 +1232,7 @@ fn strip_tracking_query(url: &str) -> String {
 
 #[async_trait]
 impl Enricher for HybridEnricher {
-    async fn enrich(&self, item: &ExtractedItem) -> EnrichedMetadata {
+    async fn enrich(&self, item: &ExtractedItem, lang: AppLanguage) -> EnrichedMetadata {
         if !self.enabled || item.is_diary {
             return EnrichedMetadata::default();
         }
@@ -881,45 +1260,59 @@ impl Enricher for HybridEnricher {
         let shelf_lower = item.shelf.to_lowercase();
         let type_lower = item.item_type.to_lowercase();
 
-        // Article search mode: find a real article via CyberLeninka (or Wikipedia full text).
+        // Article search mode: use English (OpenAlex/DOAJ/EN Wiki) or Russian (CyberLeninka/RU Wiki).
         if item.search_query.is_some()
             || type_lower == "article"
             || shelf_lower.contains("стат")
+            || shelf_lower.contains("article")
         {
             let query = item
                 .search_query
                 .as_deref()
                 .filter(|q| !q.trim().is_empty())
                 .unwrap_or(&item.title);
-            debug!(query = %query, "searching real article via CyberLeninka + Wikipedia");
-            if let Some(mut cl) = self.enrich_cyberleninka(query).await {
-                if cl.cover_url.is_none() {
-                    let topic = clean_search_query(query);
-                    if let Some(wiki) = self.enrich_wikipedia(&topic, None, None).await {
-                        cl.cover_url = wiki.cover_url;
+            let found = match lang {
+                AppLanguage::En => {
+                    debug!(query = %query, "searching English article via OpenAlex + DOAJ");
+                    match self.enrich_openalex(query).await {
+                        Some(m) => Some(m),
+                        None => self.enrich_doaj(query).await,
                     }
                 }
-                return cl;
+                AppLanguage::Ru => {
+                    debug!(query = %query, "searching Russian article via CyberLeninka");
+                    self.enrich_cyberleninka(query).await
+                }
+            };
+
+            if let Some(mut article) = found {
+                if article.cover_url.is_none() {
+                    let topic = clean_search_query(query);
+                    if let Some(wiki) = self.enrich_wikipedia(&topic, lang, None, None).await {
+                        article.cover_url = wiki.cover_url;
+                    }
+                }
+                return article;
             }
-            if let Some(wiki_full) = self.enrich_wikipedia_article(query).await {
+            if let Some(wiki_full) = self.enrich_wikipedia_article(query, lang).await {
                 return wiki_full;
             }
-            warn!(query = %query, "article search found nothing; continuing offline");
+            warn!(query = %query, lang = %lang, "article search found nothing; continuing offline");
             return EnrichedMetadata::default();
         }
 
-        if type_lower == "movie" || shelf_lower.contains("фильм") {
+        if type_lower == "movie" || shelf_lower.contains("фильм") || shelf_lower.contains("movie") {
             let mut result = EnrichedMetadata::default();
             if let Some(api_key) = self.tmdb_api_key.as_deref() {
-                debug!(title = %item.title, "enriching movie via TMDB");
-                if let Some(tmdb) = self.enrich_movie_tmdb(&item.title, api_key).await {
+                debug!(title = %item.title, lang = %lang, "enriching movie via TMDB");
+                if let Some(tmdb) = self.enrich_movie_tmdb(&item.title, api_key, lang).await {
                     result = tmdb;
                 }
             }
             if result.cover_url.is_none() || result.extract.is_none() {
-                debug!(title = %item.title, "enriching movie via Wikipedia");
+                debug!(title = %item.title, lang = %lang, "enriching movie via Wikipedia");
                 if let Some(wiki) = self
-                    .enrich_wikipedia(&item.title, Some("фильм"), Some("film"))
+                    .enrich_wikipedia(&item.title, lang, Some("фильм"), Some("film"))
                     .await
                 {
                     merge_missing_metadata(&mut result, wiki);
@@ -930,10 +1323,10 @@ impl Enricher for HybridEnricher {
             return result;
         }
 
-        if type_lower == "book" || shelf_lower.contains("книг") {
-            debug!(title = %item.title, "enriching book via Wikipedia + OpenLibrary");
+        if type_lower == "book" || shelf_lower.contains("книг") || shelf_lower.contains("book") {
+            debug!(title = %item.title, lang = %lang, "enriching book via Wikipedia + OpenLibrary");
             let mut result = self
-                .enrich_wikipedia(&item.title, Some("роман"), Some("novel"))
+                .enrich_wikipedia(&item.title, lang, Some("роман"), Some("novel"))
                 .await
                 .unwrap_or_default();
             if result.cover_url.is_none() || result.author_or_creator.is_none() {
@@ -946,9 +1339,9 @@ impl Enricher for HybridEnricher {
             return result;
         }
 
-        if !shelf_lower.contains("дневник") {
-            debug!(title = %item.title, shelf = %item.shelf, "enriching item via Wikipedia");
-            if let Some(wiki) = self.enrich_wikipedia(&item.title, None, None).await {
+        if !shelf_lower.contains("дневник") && !shelf_lower.contains("diary") {
+            debug!(title = %item.title, shelf = %item.shelf, lang = %lang, "enriching item via Wikipedia");
+            if let Some(wiki) = self.enrich_wikipedia(&item.title, lang, None, None).await {
                 return wiki;
             }
         }
@@ -1309,7 +1702,7 @@ mod tests {
     }
 
     #[test]
-    fn extracts_article_paragraphs_and_cleans_search_query() {
+    fn extracts_article_paragraphs_and_cleans_queries() {
         let html = r#"
         <html><body>
           <script>var secret = "ignore me";</script>
@@ -1325,6 +1718,23 @@ mod tests {
         assert_eq!(
             clean_search_query("Найди какую-нибудь культурологическую статью по заводному апельсину и добавь на полку статьи"),
             "культурологическую заводному апельсину"
+        );
+        assert_eq!(
+            clean_search_query("Please find an article about A Clockwork Orange culture and add to articles shelf"),
+            "Clockwork Orange culture"
+        );
+    }
+
+    #[test]
+    fn reconstructs_openalex_abstract() {
+        let mut idx = HashMap::new();
+        idx.insert("Free".into(), vec![0]);
+        idx.insert("will".into(), vec![1, 4]);
+        idx.insert("matters".into(), vec![2]);
+        idx.insert("and".into(), vec![3]);
+        assert_eq!(
+            reconstruct_openalex_abstract(&idx),
+            "Free will matters and will"
         );
     }
 }

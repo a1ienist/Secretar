@@ -1,3 +1,4 @@
+use crate::config::AppLanguage;
 use crate::domain::{ArticleDigest, CardAction, ExtractedItem, ExtractionBatch};
 use crate::error::{CoreError, CoreResult};
 
@@ -49,7 +50,11 @@ pub fn clean_llm_json(raw: &str) -> String {
 }
 
 /// Parse an LLM response into a validated `ExtractionBatch` and filter hallucinated URLs.
-pub fn parse_extraction_batch(raw: &str, user_input: &str) -> CoreResult<ExtractionBatch> {
+pub fn parse_extraction_batch(
+    raw: &str,
+    user_input: &str,
+    lang: AppLanguage,
+) -> CoreResult<ExtractionBatch> {
     let cleaned = clean_llm_json(raw);
     let mut batch: ExtractionBatch = serde_json::from_str(&cleaned).map_err(|err| {
         CoreError::Llm(format!(
@@ -110,7 +115,8 @@ pub fn parse_extraction_batch(raw: &str, user_input: &str) -> CoreResult<Extract
 
         // Auto-promote wishlist status when user provides a rating.
         if item.rating.is_some() {
-            let promoted = promote_status_for_rating(&item.shelf, &item.item_type, &item.status);
+            let promoted =
+                promote_status_for_rating(&item.shelf, &item.item_type, &item.status, lang);
             if let Some(new_status) = promoted {
                 item.status = new_status.to_string();
             }
@@ -145,12 +151,22 @@ fn url_appears_in_input(url: &str, input_lower: &str) -> bool {
     !host.is_empty() && input_lower.contains(host)
 }
 
-fn promote_status_for_rating(shelf: &str, item_type: &str, current: &str) -> Option<&'static str> {
+fn promote_status_for_rating(
+    shelf: &str,
+    item_type: &str,
+    current: &str,
+    lang: AppLanguage,
+) -> Option<&'static str> {
     let status_lower = current.trim().to_lowercase();
     let is_empty_or_wishlist = status_lower.is_empty()
         || status_lower.contains("хочу")
         || status_lower.contains("позже")
-        || status_lower.contains("сохранено");
+        || status_lower.contains("сохранено")
+        || status_lower.contains("to watch")
+        || status_lower.contains("watch later")
+        || status_lower.contains("to read")
+        || status_lower.contains("read later")
+        || status_lower == "saved";
     if !is_empty_or_wishlist {
         return None;
     }
@@ -159,28 +175,49 @@ fn promote_status_for_rating(shelf: &str, item_type: &str, current: &str) -> Opt
     let type_lower = item_type.to_lowercase();
     if shelf_lower.contains("фильм")
         || shelf_lower.contains("видео")
+        || shelf_lower.contains("movie")
+        || shelf_lower.contains("video")
         || type_lower == "movie"
         || type_lower == "video"
     {
-        Some("просмотрено")
+        Some(match lang {
+            AppLanguage::Ru => "просмотрено",
+            AppLanguage::En => "watched",
+        })
     } else if shelf_lower.contains("книг")
         || shelf_lower.contains("стат")
+        || shelf_lower.contains("book")
+        || shelf_lower.contains("article")
         || type_lower == "book"
         || type_lower == "article"
     {
-        Some("прочитано")
+        Some(match lang {
+            AppLanguage::Ru => "прочитано",
+            AppLanguage::En => "read",
+        })
     } else {
-        Some("оценено")
+        Some(match lang {
+            AppLanguage::Ru => "оценено",
+            AppLanguage::En => "rated",
+        })
     }
 }
 
 /// Safe fallback item so raw user input is NEVER lost if a small LLM emits invalid JSON.
-pub fn fallback_diary_item(raw_text: &str) -> ExtractedItem {
+pub fn fallback_diary_item(raw_text: &str, lang: AppLanguage) -> ExtractedItem {
     let trimmed = raw_text.trim();
+    let default_title = match lang {
+        AppLanguage::Ru => "Новая заметка",
+        AppLanguage::En => "New Note",
+    };
+    let status = match lang {
+        AppLanguage::Ru => "записано",
+        AppLanguage::En => "recorded",
+    };
     let title_source = trimmed
         .lines()
         .find(|line| !line.trim().is_empty())
-        .unwrap_or("Новая заметка");
+        .unwrap_or(default_title);
     let title = truncate_chars(title_source.trim(), 60);
     let summary = truncate_chars(trimmed, 160);
     let source_url = extract_first_url(trimmed);
@@ -192,7 +229,7 @@ pub fn fallback_diary_item(raw_text: &str) -> ExtractedItem {
         shelf: "Дневник".to_string(),
         create_new_shelf: false,
         item_type: "diary".to_string(),
-        status: "записано".to_string(),
+        status: status.to_string(),
         rating: None,
         summary,
         body_markdown: trimmed.to_string(),
@@ -309,7 +346,9 @@ mod tests {
 ```
 Готово!"##;
 
-        let batch = parse_extraction_batch(raw, "Хочу посмотреть Интерстеллар").expect("valid");
+        let batch =
+            parse_extraction_batch(raw, "Хочу посмотреть Интерстеллар", AppLanguage::Ru)
+                .expect("valid");
         assert_eq!(batch.items.len(), 1);
         let item = &batch.items[0];
         assert_eq!(item.title, "Интерстеллар");
@@ -338,8 +377,12 @@ mod tests {
           ]
         }"#;
 
-        let batch = parse_extraction_batch(raw, "в LA Confidental поставь оценку 10, неплохой нуарчик")
-            .expect("valid update");
+        let batch = parse_extraction_batch(
+            raw,
+            "в LA Confidental поставь оценку 10, неплохой нуарчик",
+            AppLanguage::Ru,
+        )
+        .expect("valid update");
         let item = &batch.items[0];
         assert_eq!(item.action, CardAction::Update);
         assert_eq!(item.target_card_id.as_deref(), Some("70bad41a"));
@@ -362,8 +405,12 @@ mod tests {
             }
           ]
         }"#;
-        let batch =
-            parse_extraction_batch(raw, "Почитай https://example.com/post").expect("valid");
+        let batch = parse_extraction_batch(
+            raw,
+            "Почитай https://example.com/post",
+            AppLanguage::Ru,
+        )
+        .expect("valid");
         assert_eq!(
             batch.items[0].source_url.as_deref(),
             Some("https://example.com/post")
@@ -372,10 +419,35 @@ mod tests {
 
     #[test]
     fn fallback_preserves_text_and_url() {
-        let item = fallback_diary_item("Почитать позже https://example.com/post, очень интересно");
+        let item = fallback_diary_item(
+            "Почитать позже https://example.com/post, очень интересно",
+            AppLanguage::Ru,
+        );
         assert_eq!(item.shelf, "Дневник");
         assert_eq!(item.source_url.as_deref(), Some("https://example.com/post"));
         assert!(item.is_diary);
+
+        let en = fallback_diary_item("Random thought", AppLanguage::En);
+        assert_eq!(en.status, "recorded");
+    }
+
+    #[test]
+    fn english_rating_promotes_to_watched() {
+        let raw = r#"{
+          "items": [
+            {
+              "action": "update",
+              "title": "Dune",
+              "shelf": "Фильмы",
+              "item_type": "movie",
+              "status": "to watch",
+              "rating": 9,
+              "tags": ["scifi"]
+            }
+          ]
+        }"#;
+        let batch = parse_extraction_batch(raw, "Rate Dune 9/10", AppLanguage::En).unwrap();
+        assert_eq!(batch.items[0].status, "watched");
     }
 
     #[test]

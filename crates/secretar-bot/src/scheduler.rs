@@ -1,7 +1,8 @@
 use crate::idle::IdleDetector;
 use crate::telegram::card_actions_keyboard;
 use secretar_core::{
-    ItemOutcome, QueueStore, RuntimeMode, SavedCard, SecretarConfig, SecretarPipeline, VaultManager,
+    AppLanguage, ItemOutcome, QueueStore, RuntimeMode, SavedCard, SecretarConfig, SecretarPipeline,
+    VaultManager,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,6 +42,10 @@ impl AppState {
         if new_mode == RuntimeMode::Instant {
             self.notify.notify_one();
         }
+    }
+
+    pub async fn current_lang(&self) -> AppLanguage {
+        self.pipeline.current_language().await
     }
 
     pub fn request_manual_process(&self) {
@@ -100,7 +105,6 @@ pub fn spawn_scheduler(state: AppState) -> tokio::task::JoinHandle<()> {
                 continue;
             }
 
-            // Ensure only one batch ever uses the GPU at a time.
             if state
                 .processing
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -112,12 +116,13 @@ pub fn spawn_scheduler(state: AppState) -> tokio::task::JoinHandle<()> {
                 continue;
             }
 
-            info!(pending, mode = %mode, manual, "running scheduled batch processing");
+            let lang = state.current_lang().await;
+            info!(pending, mode = %mode, lang = %lang, manual, "running scheduled batch processing");
             let result = state.pipeline.process_batch().await;
             state.processing.store(false, Ordering::SeqCst);
 
             match result {
-                Ok(outcomes) => notify_outcomes(&state.bot, outcomes).await,
+                Ok(outcomes) => notify_outcomes(&state.bot, outcomes, lang).await,
                 Err(err) => {
                     warn!(error = %err, "batch processing failed");
                 }
@@ -126,7 +131,7 @@ pub fn spawn_scheduler(state: AppState) -> tokio::task::JoinHandle<()> {
     })
 }
 
-async fn notify_outcomes(bot: &Bot, outcomes: Vec<ItemOutcome>) {
+async fn notify_outcomes(bot: &Bot, outcomes: Vec<ItemOutcome>, lang: AppLanguage) {
     let mut errors_by_chat: HashMap<i64, Vec<String>> = HashMap::new();
 
     for outcome in outcomes {
@@ -140,8 +145,8 @@ async fn notify_outcomes(bot: &Bot, outcomes: Vec<ItemOutcome>) {
         }
 
         for card in outcome.saved_cards {
-            let text = format_saved_card_message(&card, outcome.used_fallback);
-            let keyboard = card_actions_keyboard(&card.id);
+            let text = format_saved_card_message(&card, outcome.used_fallback, lang);
+            let keyboard = card_actions_keyboard(&card.id, lang);
             if let Err(err) = bot
                 .send_message(ChatId(outcome.chat_id), text)
                 .reply_markup(keyboard)
@@ -154,32 +159,65 @@ async fn notify_outcomes(bot: &Bot, outcomes: Vec<ItemOutcome>) {
 
     for (chat_id, errs) in errors_by_chat {
         let joined = errs.join("\n• ");
-        let msg = format!("⚠️ Не удалось обработать часть сообщений:\n• {joined}");
+        let msg = match lang {
+            AppLanguage::Ru => format!("⚠️ Не удалось обработать часть сообщений:\n• {joined}"),
+            AppLanguage::En => format!("⚠️ Failed to process some messages:\n• {joined}"),
+        };
         let _ = bot.send_message(ChatId(chat_id), msg).await;
     }
 }
 
-fn format_saved_card_message(card: &SavedCard, used_fallback: bool) -> String {
+fn format_saved_card_message(card: &SavedCard, used_fallback: bool, lang: AppLanguage) -> String {
+    let is_en = lang == AppLanguage::En;
     let mut lines = Vec::new();
     let shelf_note = if card.created_shelf {
-        format!("{} (новая полка)", card.shelf)
+        if is_en {
+            format!("{} (new shelf)", card.shelf)
+        } else {
+            format!("{} (новая полка)", card.shelf)
+        }
     } else {
         card.shelf.clone()
     };
+
     if card.updated_existing {
-        lines.push(format!("🔄 Обновил: {}", card.title));
+        lines.push(if is_en {
+            format!("🔄 Updated: {}", card.title)
+        } else {
+            format!("🔄 Обновил: {}", card.title)
+        });
     } else {
-        lines.push(format!("✅ Сохранил: {}", card.title));
+        lines.push(if is_en {
+            format!("✅ Saved: {}", card.title)
+        } else {
+            format!("✅ Сохранил: {}", card.title)
+        });
     }
-    lines.push(format!("📂 Полка: {shelf_note}"));
+
+    lines.push(if is_en {
+        format!("📂 Shelf: {shelf_note}")
+    } else {
+        format!("📂 Полка: {shelf_note}")
+    });
+
     if !card.status.trim().is_empty() {
         let icon = secretar_core::vault::markdown::status_emoji(&card.status);
-        lines.push(format!("{icon} Статус: {}", card.status));
+        lines.push(if is_en {
+            format!("{icon} Status: {}", card.status)
+        } else {
+            format!("{icon} Статус: {}", card.status)
+        });
     }
+
     if let Some(rating) = card.rating {
         let r = secretar_core::vault::markdown::format_rating(rating);
-        lines.push(format!("⭐️ Оценка: {r}/10"));
+        lines.push(if is_en {
+            format!("⭐️ Rating: {r}/10")
+        } else {
+            format!("⭐️ Оценка: {r}/10")
+        });
     }
+
     if !card.tags.is_empty() {
         let tags = card
             .tags
@@ -187,16 +225,32 @@ fn format_saved_card_message(card: &SavedCard, used_fallback: bool) -> String {
             .map(|t| format!("#{}", t.replace('-', "_")))
             .collect::<Vec<_>>()
             .join(" ");
-        lines.push(format!("🏷 Теги: {tags}"));
+        lines.push(if is_en {
+            format!("🏷 Tags: {tags}")
+        } else {
+            format!("🏷 Теги: {tags}")
+        });
     }
+
     if !card.summary.trim().is_empty() {
         lines.push(format!("📝 {}", card.summary.trim()));
     }
+
     if card.cover_rel_path.is_some() {
-        lines.push("🖼 Обложка сохранена локально.".to_string());
+        lines.push(if is_en {
+            "🖼 Cover saved locally.".to_string()
+        } else {
+            "🖼 Обложка сохранена локально.".to_string()
+        });
     }
+
     if used_fallback {
-        lines.push("⚠️ LLM не вернула валидный JSON — сохранил как сырую заметку.".to_string());
+        lines.push(if is_en {
+            "⚠️ LLM returned invalid JSON — saved as a raw note.".to_string()
+        } else {
+            "⚠️ LLM не вернула валидный JSON — сохранил как сырую заметку.".to_string()
+        });
     }
+
     lines.join("\n")
 }

@@ -8,7 +8,7 @@ pub mod queue;
 pub mod stt;
 pub mod vault;
 
-pub use config::{LlmBackendKind, RuntimeMode, SecretarConfig, SttBackendKind};
+pub use config::{AppLanguage, LlmBackendKind, RuntimeMode, SecretarConfig, SttBackendKind};
 pub use domain::{
     ArticleDigest, CardAction, CardIndexEntry, EnrichedMetadata, ExtractedItem, ExtractionBatch,
     InputKind, QueueStatus, QueuedItem, SavedCard, ShelfInfo,

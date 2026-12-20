@@ -1,3 +1,4 @@
+use crate::config::AppLanguage;
 use crate::domain::SavedCard;
 use crate::enrich::Enricher;
 use crate::error::CoreResult;
@@ -8,6 +9,7 @@ use crate::stt::Transcriber;
 use crate::vault::markdown::sanitize_filename;
 use crate::vault::VaultManager;
 use std::sync::Arc;
+use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 /// Processing result for a single queued item.
@@ -20,13 +22,14 @@ pub struct ItemOutcome {
     pub error: Option<String>,
 }
 
-/// Orchestrates queue draining: STT -> LLM -> Enrichment -> Vault upsert -> guaranteed VRAM unload.
+/// Orchestrates queue draining: STT -> LLM -> Enrichment -> Digest -> Vault upsert -> guaranteed VRAM unload.
 pub struct SecretarPipeline {
     llm: Arc<dyn LlmProvider>,
     transcriber: Arc<dyn Transcriber>,
     enricher: Arc<dyn Enricher>,
     vault: Arc<VaultManager>,
     queue: Arc<QueueStore>,
+    language: Arc<RwLock<AppLanguage>>,
 }
 
 impl SecretarPipeline {
@@ -36,6 +39,7 @@ impl SecretarPipeline {
         enricher: Arc<dyn Enricher>,
         vault: Arc<VaultManager>,
         queue: Arc<QueueStore>,
+        initial_language: AppLanguage,
     ) -> Self {
         Self {
             llm,
@@ -43,6 +47,7 @@ impl SecretarPipeline {
             enricher,
             vault,
             queue,
+            language: Arc::new(RwLock::new(initial_language)),
         }
     }
 
@@ -54,6 +59,14 @@ impl SecretarPipeline {
         self.transcriber.name()
     }
 
+    pub async fn current_language(&self) -> AppLanguage {
+        *self.language.read().await
+    }
+
+    pub async fn set_language(&self, lang: AppLanguage) {
+        *self.language.write().await = lang;
+    }
+
     /// Process all pending queue items and ALWAYS unload the LLM afterwards (0 MB VRAM at idle).
     pub async fn process_batch(&self) -> CoreResult<Vec<ItemOutcome>> {
         let pending = self.queue.list_pending().await?;
@@ -61,7 +74,8 @@ impl SecretarPipeline {
             return Ok(Vec::new());
         }
 
-        info!(count = pending.len(), "starting Secretar batch processing");
+        let lang = self.current_language().await;
+        info!(count = pending.len(), lang = %lang, "starting Secretar batch processing");
         let mut outcomes = Vec::with_capacity(pending.len());
         let mut used_llm = false;
 
@@ -83,7 +97,7 @@ impl SecretarPipeline {
                     continue;
                 };
 
-                match self.transcriber.transcribe(media_path).await {
+                match self.transcriber.transcribe(media_path, lang).await {
                     Ok(transcript) => {
                         if !transcript.trim().is_empty() {
                             if raw_text.trim().is_empty() {
@@ -127,7 +141,7 @@ impl SecretarPipeline {
             used_llm = true;
             let (items, used_fallback) = match self
                 .llm
-                .extract_items(&raw_text, &shelves, &existing_cards)
+                .extract_items(&raw_text, &shelves, &existing_cards, lang)
                 .await
             {
                 Ok(batch) => (batch.items, false),
@@ -137,15 +151,13 @@ impl SecretarPipeline {
                         error = %err,
                         "LLM extraction failed; saving fallback diary card so input is never lost"
                     );
-                    (vec![fallback_diary_item(&raw_text)], true)
+                    (vec![fallback_diary_item(&raw_text, lang)], true)
                 }
             };
 
             let mut saved_cards = Vec::new();
             let mut item_error = None;
             for mut item in items {
-                // If an existing card matches (and this is not a fresh article search),
-                // enrich using its canonical title & shelf.
                 let existing_match = if item.search_query.is_none() {
                     self.vault
                         .find_matching_card(item.target_card_id.as_deref(), &item.title, &[])
@@ -161,12 +173,12 @@ impl SecretarPipeline {
                     enrich_query_item.shelf = existing.shelf.clone();
                     enrich_query_item.title = existing.title.clone();
                     enrich_query_item.is_diary =
-                        existing.shelf.to_lowercase().contains("дневник");
+                        existing.shelf.to_lowercase().contains("дневник")
+                            || existing.shelf.to_lowercase().contains("diary");
                 }
 
-                let mut enriched = self.enricher.enrich(&enrich_query_item).await;
+                let mut enriched = self.enricher.enrich(&enrich_query_item, lang).await;
 
-                // If we fetched real article text, turn it into a structured knowledge digest via LLM.
                 if let Some(full_text) = enriched.full_text.clone() {
                     if full_text.chars().count() >= 250 {
                         let article_title = enriched
@@ -175,7 +187,12 @@ impl SecretarPipeline {
                             .unwrap_or(&enrich_query_item.title);
                         match self
                             .llm
-                            .summarize_article(&enrich_query_item.title, article_title, &full_text)
+                            .summarize_article(
+                                &enrich_query_item.title,
+                                article_title,
+                                &full_text,
+                                lang,
+                            )
                             .await
                         {
                             Ok(digest) => {
@@ -190,7 +207,11 @@ impl SecretarPipeline {
                                         .map(|p| format!("- {p}"))
                                         .collect::<Vec<_>>()
                                         .join("\n");
-                                    sections.push(format!("### Ключевые тезисы\n\n{bullets}"));
+                                    let heading = match lang {
+                                        AppLanguage::Ru => "### Ключевые тезисы",
+                                        AppLanguage::En => "### Key Takeaways",
+                                    };
+                                    sections.push(format!("{heading}\n\n{bullets}"));
                                 }
                                 if !digest.structured_markdown.is_empty() {
                                     sections.push(digest.structured_markdown);
@@ -198,7 +219,8 @@ impl SecretarPipeline {
                                 if !sections.is_empty() {
                                     enriched.extract = Some(sections.join("\n\n"));
                                 }
-                                if enriched.short_description.is_none() && !digest.summary.is_empty() {
+                                if enriched.short_description.is_none() && !digest.summary.is_empty()
+                                {
                                     enriched.short_description = Some(digest.summary);
                                 }
                                 for tag in digest.tags {
@@ -222,7 +244,6 @@ impl SecretarPipeline {
                     }
                 }
 
-                // Clear placeholder LLM notes like "Статья найдена" once we have a real article URL.
                 if item.search_query.is_some() && enriched.source_url.is_some() {
                     item.user_notes = None;
                 }
@@ -260,6 +281,7 @@ impl SecretarPipeline {
                         cover_filename.as_deref(),
                         Some(&raw_text),
                         include_raw,
+                        lang,
                     )
                     .await
                 {

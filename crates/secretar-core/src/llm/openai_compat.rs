@@ -1,4 +1,4 @@
-use crate::config::LlmConfig;
+use crate::config::{AppLanguage, LlmConfig};
 use crate::domain::{ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo};
 use crate::error::{CoreError, CoreResult};
 use crate::llm::parser::{parse_article_digest, parse_extraction_batch};
@@ -143,11 +143,12 @@ impl LlmProvider for OpenAiCompatProvider {
         raw_text: &str,
         shelves: &[ShelfInfo],
         existing_cards: &[CardIndexEntry],
+        lang: AppLanguage,
     ) -> CoreResult<ExtractionBatch> {
         self.ensure_managed_server().await?;
 
         let url = format!("{}/v1/chat/completions", self.base_url);
-        let system_prompt = build_system_prompt(shelves, existing_cards);
+        let system_prompt = build_system_prompt(shelves, existing_cards, lang);
         let body = ChatRequest {
             model: &self.model,
             messages: vec![
@@ -189,7 +190,7 @@ impl LlmProvider for OpenAiCompatProvider {
             .first()
             .map(|c| c.message.content.as_str())
             .ok_or_else(|| CoreError::Llm("LLM response contained no choices".to_string()))?;
-        parse_extraction_batch(content, raw_text)
+        parse_extraction_batch(content, raw_text, lang)
     }
 
     async fn summarize_article(
@@ -197,12 +198,13 @@ impl LlmProvider for OpenAiCompatProvider {
         topic: &str,
         article_title: &str,
         article_text: &str,
+        lang: AppLanguage,
     ) -> CoreResult<ArticleDigest> {
         self.ensure_managed_server().await?;
 
         let url = format!("{}/v1/chat/completions", self.base_url);
         let (system_prompt, user_prompt) =
-            build_article_summary_prompt(topic, article_title, article_text);
+            build_article_summary_prompt(topic, article_title, article_text, lang);
         let body = ChatRequest {
             model: &self.model,
             messages: vec![

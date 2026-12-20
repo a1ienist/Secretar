@@ -2,7 +2,7 @@ pub mod bases;
 pub mod index;
 pub mod markdown;
 
-use crate::config::default_shelves;
+use crate::config::{default_shelves, AppLanguage};
 use crate::domain::{
     CardAction, CardIndexEntry, EnrichedMetadata, ExtractedItem, SavedCard, ShelfInfo,
 };
@@ -106,9 +106,9 @@ impl VaultManager {
         let needs_write = if !base_path.exists() {
             true
         } else {
-            // Upgrade v1 `.base` templates cleanly to include rating + wishlist/watched split views.
+            // Upgrade older `.base` templates cleanly to include rating + bilingual status filters.
             std::fs::read_to_string(&base_path)
-                .map(|text| !text.contains("note.rating"))
+                .map(|text| !text.contains("note.rating") || !text.contains("\"watched\""))
                 .unwrap_or(false)
         };
         if needs_write {
@@ -190,6 +190,7 @@ impl VaultManager {
     }
 
     /// Create a new card OR update an existing matching card in place (preserving notes & transcripts).
+    #[allow(clippy::too_many_arguments)]
     pub async fn upsert_card(
         &self,
         item: &ExtractedItem,
@@ -197,6 +198,7 @@ impl VaultManager {
         cover_filename: Option<&str>,
         raw_transcript: Option<&str>,
         include_transcript_callout: bool,
+        lang: AppLanguage,
     ) -> CoreResult<SavedCard> {
         let _guard = self.lock.lock().await;
         let entries = self.index.load()?;
@@ -230,6 +232,7 @@ impl VaultManager {
                 cover_filename,
                 raw_transcript,
                 include_transcript_callout,
+                lang,
             );
         }
 
@@ -239,10 +242,12 @@ impl VaultManager {
             cover_filename,
             raw_transcript,
             include_transcript_callout,
+            lang,
         )
     }
 
     /// Backwards-compatible helper delegating to `upsert_card`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn save_card(
         &self,
         item: &ExtractedItem,
@@ -250,6 +255,7 @@ impl VaultManager {
         cover_filename: Option<&str>,
         raw_transcript: Option<&str>,
         include_transcript_callout: bool,
+        lang: AppLanguage,
     ) -> CoreResult<SavedCard> {
         self.upsert_card(
             item,
@@ -257,10 +263,12 @@ impl VaultManager {
             cover_filename,
             raw_transcript,
             include_transcript_callout,
+            lang,
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn create_new_card_unlocked(
         &self,
         item: &ExtractedItem,
@@ -268,13 +276,14 @@ impl VaultManager {
         cover_filename: Option<&str>,
         raw_transcript: Option<&str>,
         include_transcript_callout: bool,
+        lang: AppLanguage,
     ) -> CoreResult<SavedCard> {
         let (shelf, created_shelf) =
             self.resolve_or_create_shelf_unlocked(&item.shelf, item.create_new_shelf)?;
         self.ensure_shelf_files_unlocked(&shelf)?;
 
         let status = if item.status.trim().is_empty() {
-            shelf.default_status.clone()
+            default_status_for_lang(&shelf, lang)
         } else {
             item.status.trim().to_string()
         };
@@ -359,6 +368,7 @@ impl VaultManager {
         };
 
         let render_data = CardRenderData {
+            lang,
             id: card_id.clone(),
             title: display_title.clone(),
             shelf: shelf.name.clone(),
@@ -426,6 +436,7 @@ impl VaultManager {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_existing_card_unlocked(
         &self,
         mut entry: CardIndexEntry,
@@ -434,6 +445,7 @@ impl VaultManager {
         cover_filename: Option<&str>,
         raw_transcript: Option<&str>,
         include_transcript_callout: bool,
+        lang: AppLanguage,
     ) -> CoreResult<SavedCard> {
         let file_path = self.vault_path.join(&entry.rel_path);
         let existing_md = std::fs::read_to_string(&file_path).unwrap_or_default();
@@ -463,13 +475,31 @@ impl VaultManager {
         };
         if rating.is_some() {
             let st_lower = status.to_lowercase();
-            if st_lower.is_empty() || st_lower.contains("хочу") || st_lower.contains("позже") {
-                status = if shelf_name.to_lowercase().contains("фильм")
-                    || shelf_name.to_lowercase().contains("видео")
+            if st_lower.is_empty()
+                || st_lower.contains("хочу")
+                || st_lower.contains("позже")
+                || st_lower.contains("to watch")
+                || st_lower.contains("watch later")
+                || st_lower.contains("to read")
+                || st_lower.contains("read later")
+            {
+                let sl = shelf_name.to_lowercase();
+                status = if sl.contains("фильм")
+                    || sl.contains("видео")
+                    || sl.contains("movie")
+                    || sl.contains("video")
                 {
-                    "просмотрено".to_string()
+                    match lang {
+                        AppLanguage::Ru => "просмотрено",
+                        AppLanguage::En => "watched",
+                    }
+                    .to_string()
                 } else {
-                    "прочитано".to_string()
+                    match lang {
+                        AppLanguage::Ru => "прочитано",
+                        AppLanguage::En => "read",
+                    }
+                    .to_string()
                 };
             }
         }
@@ -552,6 +582,7 @@ impl VaultManager {
         let now = Utc::now();
 
         let render_data = CardRenderData {
+            lang,
             id: entry.id.clone(),
             title: title.clone(),
             shelf: shelf_name.clone(),
@@ -738,6 +769,24 @@ impl VaultManager {
     }
 }
 
+fn default_status_for_lang(shelf: &ShelfInfo, lang: AppLanguage) -> String {
+    if lang == AppLanguage::Ru {
+        return shelf.default_status.clone();
+    }
+    let sl = shelf.name.to_lowercase();
+    if sl.contains("фильм") || sl.contains("movie") {
+        "to watch".to_string()
+    } else if sl.contains("книг") || sl.contains("book") || sl.contains("стат") || sl.contains("article") {
+        "to read".to_string()
+    } else if sl.contains("видео") || sl.contains("video") {
+        "watch later".to_string()
+    } else if sl.contains("дневник") || sl.contains("diary") {
+        "recorded".to_string()
+    } else {
+        "saved".to_string()
+    }
+}
+
 pub fn normalize_key(name: &str) -> String {
     name.trim()
         .to_lowercase()
@@ -896,6 +945,7 @@ mod tests {
                 None,
                 Some("Хочу посмотреть LA Confidental"),
                 true,
+                AppLanguage::Ru,
             )
             .await
             .expect("save");
@@ -933,7 +983,14 @@ mod tests {
             ..Default::default()
         };
         let updated = mgr
-            .upsert_card(&update_item, &enriched, Some("la.jpg"), Some("Поставь 10"), true)
+            .upsert_card(
+                &update_item,
+                &enriched,
+                Some("la.jpg"),
+                Some("Поставь 10"),
+                true,
+                AppLanguage::Ru,
+            )
             .await
             .expect("update");
         assert!(updated.updated_existing);

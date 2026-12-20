@@ -1,7 +1,19 @@
+use crate::config::AppLanguage;
 use crate::domain::{CardIndexEntry, ShelfInfo};
 
 /// Build the system prompt optimized for small quantized Qwen models (3B-8B).
-pub fn build_system_prompt(shelves: &[ShelfInfo], existing_cards: &[CardIndexEntry]) -> String {
+pub fn build_system_prompt(
+    shelves: &[ShelfInfo],
+    existing_cards: &[CardIndexEntry],
+    lang: AppLanguage,
+) -> String {
+    match lang {
+        AppLanguage::Ru => build_system_prompt_ru(shelves, existing_cards),
+        AppLanguage::En => build_system_prompt_en(shelves, existing_cards),
+    }
+}
+
+fn build_system_prompt_ru(shelves: &[ShelfInfo], existing_cards: &[CardIndexEntry]) -> String {
     let mut shelf_lines = String::new();
     for shelf in shelves {
         let aliases = if shelf.aliases.is_empty() {
@@ -91,15 +103,109 @@ pub fn build_system_prompt(shelves: &[ShelfInfo], existing_cards: &[CardIndexEnt
     )
 }
 
+fn build_system_prompt_en(shelves: &[ShelfInfo], existing_cards: &[CardIndexEntry]) -> String {
+    let mut shelf_lines = String::new();
+    for shelf in shelves {
+        let aliases = if shelf.aliases.is_empty() {
+            String::new()
+        } else {
+            format!(" [aliases: {}]", shelf.aliases.join(", "))
+        };
+        shelf_lines.push_str(&format!(
+            "- \"{}\": {}{}\n",
+            shelf.name, shelf.description, aliases
+        ));
+    }
+
+    let existing_section = if existing_cards.is_empty() {
+        "Existing cards in the vault: none yet.\n".to_string()
+    } else {
+        let mut lines = String::from("Existing cards in the vault (up to 80 most recent):\n");
+        for card in existing_cards.iter().take(80) {
+            let status = if card.status.trim().is_empty() {
+                "saved"
+            } else {
+                card.status.as_str()
+            };
+            let rating = card
+                .rating
+                .map(|r| format!(", rating: {r}"))
+                .unwrap_or_default();
+            let aliases = if card.aliases.is_empty() {
+                String::new()
+            } else {
+                format!(" [aliases: {}]", card.aliases.join(", "))
+            };
+            lines.push_str(&format!(
+                "- id=\"{}\", shelf=\"{}\", title=\"{}\"{}, status=\"{}\"{}\n",
+                card.id, card.shelf, card.title, aliases, status, rating
+            ));
+        }
+        lines
+    };
+
+    format!(
+        r#"You are a local personal secretary. Parse the user's message (text, link, or voice transcript) and return STRICTLY valid JSON with no extra text or markdown fences.
+Write all generated text fields (title, summary, body_markdown, user_notes, tags) in ENGLISH.
+
+Available shelves (KEEP the exact shelf name from this list when choosing "shelf"):
+{shelf_lines}
+{existing_section}
+Rules:
+1. If one message mentions multiple distinct topics (e.g. a movie and a diary thought), split them into separate elements in "items".
+2. UPDATING AN EXISTING CARD: if the user refers to an existing card from the list above (even with a minor typo like "LA Confidental" -> "LA Confidential"), says they watched/read it, gives a 1-10 rating, adds impressions, or asks to update/reformat/add a cover:
+   - set "action": "update" and "target_card_id": "<id>";
+   - KEEP the original shelf name (NEVER move a movie review into articles just because the user mentions "page" or "Wikipedia"!);
+   - update "status": "watched" (for movies/videos) or "read" (for books/articles) if watched/read or rated;
+   - set "rating" (number 1..10 or null);
+   - put the user's impressions/review in "user_notes".
+3. For new entries, set "action": "create" and "target_card_id": null. Use English statuses: "to watch" (movies), "watch later" (videos), "to read" (books/articles), "recorded" (diary). Set "create_new_shelf": true only if no existing shelf fits.
+4. NEVER fabricate URLs: fill "source_url" ONLY if a URL literally appears in the user's message, otherwise null.
+5. ARTICLE SEARCH: if the user asks to FIND an article, essay, or paper about a topic (e.g. "find a cultural analysis article about A Clockwork Orange"), put a concise 2-5 word ENGLISH keyword query in "search_query" (e.g. "A Clockwork Orange culture analysis"), leave "source_url": null and "user_notes": null (do NOT claim the article was found — the app searches OpenAlex/DOAJ/Wikipedia automatically and writes a digest!).
+6. NEVER fabricate facts (year, director, author, plot) if unsure — leave "year": null and "author_or_creator": null (verified info and covers come from Wikipedia/OpenLibrary automatically).
+7. Do NOT emit Markdown tables in "body_markdown" or "user_notes" — write clean prose or short bullet lists.
+8. For personal thoughts/diary ("is_diary": true): gently clean filler words, structure paragraphs and key bullets without inventing facts.
+9. "tags" — array of 1-5 short lowercase English tags without '#' or spaces.
+
+Output format (strict JSON):
+{{
+  "items": [
+    {{
+      "action": "create|update",
+      "target_card_id": null,
+      "title": "Short clear title in English",
+      "shelf": "Фильмы",
+      "create_new_shelf": false,
+      "item_type": "movie|book|video|article|diary|note",
+      "status": "to watch",
+      "rating": null,
+      "summary": "1-2 sentence summary (or empty string if just updating a rating)",
+      "body_markdown": "",
+      "user_notes": "User's personal note/review or null",
+      "tags": ["tag1", "tag2"],
+      "source_url": null,
+      "search_query": null,
+      "author_or_creator": null,
+      "year": null,
+      "is_diary": false
+    }}
+  ]
+}}"#
+    )
+}
+
 /// Build `(system_prompt, user_prompt)` for turning a fetched article into a structured Obsidian digest.
 pub fn build_article_summary_prompt(
     topic: &str,
     article_title: &str,
     article_text: &str,
+    lang: AppLanguage,
 ) -> (String, String) {
     let clipped: String = article_text.chars().take(6500).collect();
 
-    let system = r####"Ты — внимательный редактор личной базы знаний (Obsidian). На основе ПРИВЕДЁННОГО ТЕКСТА реальной статьи составь содержательный русскоязычный конспект.
+    match lang {
+        AppLanguage::Ru => {
+            let system = r####"Ты — внимательный редактор личной базы знаний (Obsidian). На основе ПРИВЕДЁННОГО ТЕКСТА реальной статьи составь содержательный русскоязычный конспект.
 Верни СТРОГО валидный JSON без пояснений и без markdown-обёрток.
 
 Правила:
@@ -116,11 +222,37 @@ pub fn build_article_summary_prompt(
   "structured_markdown": "### Подзаголовок 1\n\nАбзац с сутью...\n\n### Подзаголовок 2\n\nАбзац с аргументами...",
   "tags": ["тег1", "тег2"]
 }"####
-    .to_string();
+            .to_string();
 
-    let user = format!(
-        "Запрос пользователя: {topic}\nНазвание статьи: {article_title}\n\nТекст статьи:\n{clipped}"
-    );
+            let user = format!(
+                "Запрос пользователя: {topic}\nНазвание статьи: {article_title}\n\nТекст статьи:\n{clipped}"
+            );
+            (system, user)
+        }
+        AppLanguage::En => {
+            let system = r####"You are a careful editor for a personal Obsidian knowledge base. Based ONLY on the PROVIDED TEXT of a real article, write a rich ENGLISH knowledge digest.
+Return STRICTLY valid JSON with no explanations or markdown fences.
 
-    (system, user)
+Rules:
+1. Rely ONLY on the provided article text. Do not invent facts, quotes, or sources.
+2. "summary" — 2-3 substantive sentences covering the main topic and core thesis.
+3. "key_points" — 4-7 concrete takeaways, terms, symbols, or arguments from the author (1 clear sentence each).
+4. "structured_markdown" — a readable, informative Markdown breakdown with 2-4 "### ..." subheadings explaining the article's ideas so the note enriches the knowledge base. Do NOT draw tables.
+5. "tags" — 2-5 short lowercase English tags without '#' or spaces.
+
+Output format (strict JSON):
+{
+  "summary": "Core thesis of the article...",
+  "key_points": ["Point 1", "Point 2", "Point 3", "Point 4"],
+  "structured_markdown": "### Subheading 1\n\nCore ideas...\n\n### Subheading 2\n\nSupporting arguments...",
+  "tags": ["tag1", "tag2"]
+}"####
+            .to_string();
+
+            let user = format!(
+                "User request: {topic}\nArticle title: {article_title}\n\nArticle text:\n{clipped}"
+            );
+            (system, user)
+        }
+    }
 }

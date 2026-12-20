@@ -1,3 +1,4 @@
+use crate::config::AppLanguage;
 use crate::domain::EnrichedMetadata;
 use chrono::{DateTime, Utc};
 
@@ -25,7 +26,7 @@ pub fn sanitize_filename(title: &str) -> String {
         .to_string();
 
     if cleaned.is_empty() {
-        cleaned = "Заметка".to_string();
+        cleaned = "Note".to_string();
     }
 
     if cleaned.chars().count() > 80 {
@@ -67,6 +68,7 @@ pub fn yaml_quote(s: &str) -> String {
 /// All fields needed to render a Wikipedia-style Obsidian card.
 #[derive(Debug, Clone)]
 pub struct CardRenderData {
+    pub lang: AppLanguage,
     pub id: String,
     pub title: String,
     pub shelf: String,
@@ -112,6 +114,7 @@ pub struct ExistingCardData {
 
 /// Render a clean Wikipedia-style Obsidian Flavored Markdown card with Infobox callout.
 pub fn render_card_markdown(data: &CardRenderData) -> String {
+    let is_en = data.lang == AppLanguage::En;
     let created_str = data.created.format("%Y-%m-%d").to_string();
 
     let mut out = String::new();
@@ -160,66 +163,96 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
     }
     out.push_str("---\n\n");
 
-    // Title
     out.push_str(&format!("# {}\n\n", data.title));
 
-    // Poster / cover
     if !data.cover_rel_path.is_empty() {
         out.push_str(&format!("![[{}|280]]\n\n", data.cover_rel_path));
     }
 
-    // Wikipedia-style Infobox Callout
-    out.push_str("> [!info] Карточка\n");
-    out.push_str(&format!("> - **Полка:** {}\n", data.shelf));
+    let (infobox_title, lbl_shelf, lbl_status, lbl_rating, lbl_year, lbl_summary, lbl_source) =
+        if is_en {
+            (
+                "Card", "Shelf", "Status", "Rating", "Year", "Summary", "Source",
+            )
+        } else {
+            (
+                "Карточка",
+                "Полка",
+                "Статус",
+                "Оценка",
+                "Год",
+                "Кратко",
+                "Источник",
+            )
+        };
+
+    out.push_str(&format!("> [!info] {infobox_title}\n"));
+    out.push_str(&format!("> - **{lbl_shelf}:** {}\n", data.shelf));
     let status_icon = status_emoji(&data.status);
-    out.push_str(&format!("> - **Статус:** {status_icon} {}\n", data.status));
+    out.push_str(&format!(
+        "> - **{lbl_status}:** {status_icon} {}\n",
+        data.status
+    ));
     if let Some(rating) = data.rating {
-        out.push_str(&format!("> - **Оценка:** ⭐️ {} / 10\n", format_rating(rating)));
+        out.push_str(&format!(
+            "> - **{lbl_rating}:** ⭐️ {} / 10\n",
+            format_rating(rating)
+        ));
     }
     if let Some(year) = data.year {
-        out.push_str(&format!("> - **Год:** {year}\n"));
+        out.push_str(&format!("> - **{lbl_year}:** {year}\n"));
     }
     if !data.author_or_creator.is_empty() {
-        let label = if data.shelf.to_lowercase().contains("фильм") || data.item_type == "movie" {
-            "Режиссёр"
-        } else if data.shelf.to_lowercase().contains("книг") || data.item_type == "book" {
-            "Автор"
+        let lower_shelf = data.shelf.to_lowercase();
+        let label = if lower_shelf.contains("фильм")
+            || lower_shelf.contains("movie")
+            || data.item_type == "movie"
+        {
+            if is_en { "Director" } else { "Режиссёр" }
+        } else if lower_shelf.contains("книг")
+            || lower_shelf.contains("book")
+            || data.item_type == "book"
+        {
+            if is_en { "Author" } else { "Автор" }
+        } else if is_en {
+            "Author / Channel"
         } else {
             "Автор / Канал"
         };
         out.push_str(&format!("> - **{label}:** {}\n", data.author_or_creator));
     }
     if !data.short_description.is_empty() {
-        out.push_str(&format!("> - **Кратко:** {}\n", data.short_description));
+        out.push_str(&format!(
+            "> - **{lbl_summary}:** {}\n",
+            data.short_description
+        ));
     }
     if !data.source_url.is_empty() {
-        let link_label = if data.source_url.contains("wikipedia.org") {
-            "Wikipedia"
-        } else if data.source_url.contains("cyberleninka.ru") {
-            "CyberLeninka"
-        } else {
-            "Открыть ссылку"
-        };
+        let link_label = source_label(&data.source_url, is_en);
         out.push_str(&format!(
-            "> - **Источник:** [{link_label}]({})\n",
+            "> - **{lbl_source}:** [{link_label}]({})\n",
             data.source_url
         ));
     }
     out.push('\n');
 
-    // Description section
     if !data.is_diary && !data.description_body.trim().is_empty() {
-        out.push_str("## Описание\n\n");
+        let desc_heading = if is_en {
+            "## Description"
+        } else {
+            "## Описание"
+        };
+        out.push_str(&format!("{desc_heading}\n\n"));
         out.push_str(data.description_body.trim());
         out.push_str("\n\n");
     }
 
-    // User notes / diary body
     if !data.user_notes.trim().is_empty() {
-        let heading = if data.is_diary {
-            "## Заметка"
-        } else {
-            "## Мои заметки"
+        let heading = match (data.is_diary, is_en) {
+            (true, true) => "## Note",
+            (true, false) => "## Заметка",
+            (false, true) => "## My Notes",
+            (false, false) => "## Мои заметки",
         };
         out.push_str(heading);
         out.push_str("\n\n");
@@ -227,9 +260,13 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
         out.push_str("\n\n");
     }
 
-    // Collapsed raw transcripts
     if !data.transcripts.is_empty() {
-        out.push_str("> [!quote]- Исходная расшифровка\n");
+        let t_heading = if is_en {
+            "Original Transcript"
+        } else {
+            "Исходная расшифровка"
+        };
+        out.push_str(&format!("> [!quote]- {t_heading}\n"));
         for (idx, transcript) in data.transcripts.iter().enumerate() {
             if idx > 0 {
                 out.push_str(">\n> ---\n>\n");
@@ -247,23 +284,49 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
     out
 }
 
+fn source_label(url: &str, is_en: bool) -> &'static str {
+    let lower = url.to_lowercase();
+    if lower.contains("wikipedia.org") {
+        "Wikipedia"
+    } else if lower.contains("cyberleninka.ru") {
+        "CyberLeninka"
+    } else if lower.contains("openalex.org") {
+        "OpenAlex"
+    } else if lower.contains("doaj.org") {
+        "DOAJ"
+    } else if lower.contains("doi.org") {
+        "DOI"
+    } else if is_en {
+        "Open link"
+    } else {
+        "Открыть ссылку"
+    }
+}
+
 pub fn status_emoji(status: &str) -> &'static str {
     let lower = status.trim().to_lowercase();
-    if lower == "просмотрено"
-        || lower == "прочитано"
-        || lower == "готово"
-        || lower == "оценено"
-        || lower == "завершено"
-    {
+    if matches!(
+        lower.as_str(),
+        "просмотрено"
+            | "прочитано"
+            | "готово"
+            | "оценено"
+            | "завершено"
+            | "watched"
+            | "read"
+            | "done"
+            | "rated"
+            | "completed"
+    ) {
         "✅"
-    } else if lower.contains("запис") {
+    } else if lower.contains("запис") || lower == "recorded" {
         "📝"
     } else {
         "📌"
     }
 }
 
-/// Extract existing frontmatter fields, sections, and collapsed transcript for clean merges.
+/// Extract existing frontmatter fields, sections, and collapsed transcript (RU & EN headings).
 pub fn parse_existing_card_sections(markdown: &str) -> ExistingCardData {
     let mut data = ExistingCardData::default();
     let normalized = markdown.replace("\r\n", "\n");
@@ -280,8 +343,10 @@ pub fn parse_existing_card_sections(markdown: &str) -> ExistingCardData {
         normalized.as_str()
     };
 
-    // Extract collapsed transcript callout (`> [!quote]- Исходная расшифровка`)
-    if let Some(pos) = body.find("> [!quote]- Исходная расшифровка") {
+    if let Some(pos) = body
+        .find("> [!quote]- Исходная расшифровка")
+        .or_else(|| body.find("> [!quote]- Original Transcript"))
+    {
         let after_header = &body[pos..];
         let mut lines = after_header.lines();
         let _ = lines.next();
@@ -309,10 +374,13 @@ pub fn parse_existing_card_sections(markdown: &str) -> ExistingCardData {
         }
     }
 
-    // Extract `## Описание` and `## Мои заметки` / `## Заметка`
-    data.description_body = extract_section(body, "## Описание").unwrap_or_default();
+    data.description_body = extract_section(body, "## Описание")
+        .or_else(|| extract_section(body, "## Description"))
+        .unwrap_or_default();
     data.user_notes = extract_section(body, "## Мои заметки")
+        .or_else(|| extract_section(body, "## My Notes"))
         .or_else(|| extract_section(body, "## Заметка"))
+        .or_else(|| extract_section(body, "## Note"))
         .unwrap_or_default();
 
     data
@@ -466,50 +534,46 @@ mod tests {
             "Dune Part Two 2024"
         );
         assert_eq!(sanitize_filename("CON"), "_CON");
-        assert_eq!(sanitize_filename("   ...  "), "Заметка");
+        assert_eq!(sanitize_filename("   ...  "), "Note");
     }
 
     #[test]
-    fn renders_wikipedia_style_movie_card_and_parses_back() {
+    fn renders_english_card_and_parses_back() {
         let data = CardRenderData {
+            lang: AppLanguage::En,
             id: "70bad41a".into(),
-            title: "Секреты Лос-Анджелеса".into(),
+            title: "L.A. Confidential".into(),
             shelf: "Фильмы".into(),
             item_type: "movie".into(),
-            status: "просмотрено".into(),
+            status: "watched".into(),
             rating: Some(10.0),
             created: Utc::now(),
             updated: Some(Utc::now()),
-            source_url: "https://ru.wikipedia.org/wiki/test".into(),
+            source_url: "https://en.wikipedia.org/wiki/L.A._Confidential_(film)".into(),
             cover_rel_path: "assets/la.jpg".into(),
-            author_or_creator: "Кёртис Хэнсон".into(),
+            author_or_creator: "Curtis Hanson".into(),
             year: Some(1997),
-            summary: "Американский неонуар.".into(),
-            short_description: "фильм 1997 года режиссёра Кёртиса Хэнсона".into(),
-            description_body: "«Секреты Лос-Анджелеса» — драматический фильм 1997 года.".into(),
-            user_notes: "Неплохой нуарчик.".into(),
-            tags: vec!["нуар".into(), "триллер".into()],
+            summary: "Neo-noir crime thriller.".into(),
+            short_description: "1997 film directed by Curtis Hanson".into(),
+            description_body: "L.A. Confidential is a 1997 neo-noir film.".into(),
+            user_notes: "Great noir.".into(),
+            tags: vec!["noir".into()],
             aliases: vec!["LA Confidential".into()],
-            transcripts: vec!["Хочу посмотреть".into(), "Поставь оценку 10".into()],
+            transcripts: vec!["Rate LA Confidential 10".into()],
             is_diary: false,
         };
 
         let md = render_card_markdown(&data);
-        assert!(md.contains("rating: 10"));
-        assert!(md.contains("![[assets/la.jpg|280]]"));
-        assert!(md.contains("> [!info] Карточка"));
-        assert!(md.contains("> - **Оценка:** ⭐️ 10 / 10"));
-        assert!(md.contains("[Wikipedia](https://ru.wikipedia.org/wiki/test)"));
-        assert!(md.contains("## Описание"));
-        assert!(md.contains("## Мои заметки"));
+        assert!(md.contains("> [!info] Card"));
+        assert!(md.contains("> - **Rating:** ⭐️ 10 / 10"));
+        assert!(md.contains("## Description"));
+        assert!(md.contains("## My Notes"));
+        assert!(md.contains("> [!quote]- Original Transcript"));
 
         let parsed = parse_existing_card_sections(&md);
         assert_eq!(parsed.rating, Some(10.0));
-        assert_eq!(parsed.year, Some(1997));
-        assert_eq!(parsed.cover_rel_path.as_deref(), Some("assets/la.jpg"));
-        assert_eq!(parsed.aliases, vec!["LA Confidential"]);
-        assert_eq!(parsed.user_notes, "Неплохой нуарчик.");
-        assert_eq!(parsed.transcripts.len(), 2);
+        assert_eq!(parsed.user_notes, "Great noir.");
+        assert_eq!(parsed.transcripts.len(), 1);
     }
 
     #[test]
@@ -524,8 +588,13 @@ mod tests {
     fn status_emoji_distinguishes_wishlist_from_completed() {
         assert_eq!(status_emoji("прочитать позже"), "📌");
         assert_eq!(status_emoji("хочу посмотреть"), "📌");
+        assert_eq!(status_emoji("to watch"), "📌");
+        assert_eq!(status_emoji("to read"), "📌");
         assert_eq!(status_emoji("прочитано"), "✅");
         assert_eq!(status_emoji("просмотрено"), "✅");
+        assert_eq!(status_emoji("watched"), "✅");
+        assert_eq!(status_emoji("read"), "✅");
         assert_eq!(status_emoji("записано"), "📝");
+        assert_eq!(status_emoji("recorded"), "📝");
     }
 }

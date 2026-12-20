@@ -1,4 +1,4 @@
-use crate::config::LlmConfig;
+use crate::config::{AppLanguage, LlmConfig};
 use crate::domain::{ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo};
 use crate::error::{CoreError, CoreResult};
 use crate::llm::parser::{parse_article_digest, parse_extraction_batch};
@@ -96,9 +96,10 @@ impl LlmProvider for OllamaProvider {
         raw_text: &str,
         shelves: &[ShelfInfo],
         existing_cards: &[CardIndexEntry],
+        lang: AppLanguage,
     ) -> CoreResult<ExtractionBatch> {
         let url = format!("{}/api/chat", self.base_url);
-        let system_prompt = build_system_prompt(shelves, existing_cards);
+        let system_prompt = build_system_prompt(shelves, existing_cards, lang);
         let body = OllamaChatRequest {
             model: &self.model,
             messages: vec![
@@ -128,7 +129,7 @@ impl LlmProvider for OllamaProvider {
         }
 
         let parsed: OllamaChatResponse = resp.json().await?;
-        parse_extraction_batch(&parsed.message.content, raw_text)
+        parse_extraction_batch(&parsed.message.content, raw_text, lang)
     }
 
     async fn summarize_article(
@@ -136,10 +137,11 @@ impl LlmProvider for OllamaProvider {
         topic: &str,
         article_title: &str,
         article_text: &str,
+        lang: AppLanguage,
     ) -> CoreResult<ArticleDigest> {
         let url = format!("{}/api/chat", self.base_url);
         let (system_prompt, user_prompt) =
-            build_article_summary_prompt(topic, article_title, article_text);
+            build_article_summary_prompt(topic, article_title, article_text, lang);
         let body = OllamaChatRequest {
             model: &self.model,
             messages: vec![

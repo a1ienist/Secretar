@@ -1,4 +1,4 @@
-use crate::config::SttConfig;
+use crate::config::{AppLanguage, SttConfig};
 use crate::error::{CoreError, CoreResult};
 use crate::stt::Transcriber;
 use async_trait::async_trait;
@@ -51,18 +51,29 @@ impl WhisperCliTranscriber {
         Ok(())
     }
 
-    async fn run_whisper(&self, wav_path: &Path, out_prefix: &Path) -> CoreResult<String> {
+    async fn run_whisper(
+        &self,
+        wav_path: &Path,
+        out_prefix: &Path,
+        lang: AppLanguage,
+    ) -> CoreResult<String> {
+        let lang_arg = if self.cfg.language.eq_ignore_ascii_case("auto") {
+            "auto"
+        } else {
+            lang.whisper_code()
+        };
         debug!(
             whisper = %self.cfg.whisper_cli_path,
             model = %self.cfg.model_path,
             wav = %wav_path.display(),
+            language = %lang_arg,
             "running one-shot whisper-cli transcription"
         );
         let mut cmd = Command::new(&self.cfg.whisper_cli_path);
         cmd.arg("-m")
             .arg(&self.cfg.model_path)
             .arg("-l")
-            .arg(&self.cfg.language)
+            .arg(lang_arg)
             .arg("-f")
             .arg(wav_path)
             .arg("-nt")
@@ -108,7 +119,7 @@ impl Transcriber for WhisperCliTranscriber {
         "whisper_cli"
     }
 
-    async fn transcribe(&self, audio_path: &Path) -> CoreResult<String> {
+    async fn transcribe(&self, audio_path: &Path, lang: AppLanguage) -> CoreResult<String> {
         if !audio_path.exists() {
             return Err(CoreError::Stt(format!(
                 "audio file does not exist: {}",
@@ -135,7 +146,7 @@ impl Transcriber for WhisperCliTranscriber {
         };
 
         let out_prefix = temp_dir.join(format!("{job_id}_out"));
-        let result = self.run_whisper(&wav_path, &out_prefix).await;
+        let result = self.run_whisper(&wav_path, &out_prefix, lang).await;
 
         if cleanup_wav {
             if let Err(err) = tokio::fs::remove_file(&wav_path).await {

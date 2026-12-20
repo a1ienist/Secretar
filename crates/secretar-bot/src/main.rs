@@ -57,6 +57,7 @@ async fn main() -> Result<()> {
         enricher,
         vault.clone(),
         queue.clone(),
+        config.language,
     ));
 
     let bot = Bot::new(config.telegram.bot_token.clone());

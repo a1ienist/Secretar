@@ -1,5 +1,5 @@
 use crate::scheduler::AppState;
-use secretar_core::{InputKind, RuntimeMode};
+use secretar_core::{AppLanguage, InputKind, RuntimeMode};
 use std::error::Error;
 use std::str::FromStr;
 use teloxide::net::Download;
@@ -19,23 +19,25 @@ mod commands {
     use teloxide::utils::command::BotCommands;
 
     #[derive(BotCommands, Clone)]
-    #[command(rename_rule = "lowercase", description = "Команды Secretar:")]
+    #[command(rename_rule = "lowercase", description = "Secretar commands / Команды:")]
     pub enum Command {
-        #[command(description = "начать работу")]
+        #[command(description = "start / начать работу")]
         Start,
-        #[command(description = "показать список команд")]
+        #[command(description = "show commands / список команд")]
         Help,
-        #[command(description = "статус очереди, режима и простоя ПК")]
+        #[command(description = "status / статус очереди и простоя ПК")]
         Status,
-        #[command(description = "обработать очередь прямо сейчас")]
+        #[command(description = "process queue now / обработать очередь")]
         Process,
-        #[command(description = "режим обработки: idle | instant | manual")]
+        #[command(description = "mode: idle | instant | manual")]
         Mode(String),
-        #[command(description = "список полок и количество карточек")]
+        #[command(description = "language / язык: ru | en")]
+        Lang(String),
+        #[command(description = "shelves and counts / список полок")]
         Shelves,
-        #[command(description = "последние карточки (опционально: название полки)")]
+        #[command(description = "recent cards / последние карточки [shelf]")]
         List(String),
-        #[command(description = "поиск по заголовкам, тегам и тексту")]
+        #[command(description = "search / поиск по заголовкам, тегам и тексту")]
         Find(String),
     }
 }
@@ -49,10 +51,14 @@ pub fn build_handler(
         .branch(Update::filter_callback_query().endpoint(callback_handler))
 }
 
-pub fn card_actions_keyboard(card_id: &str) -> InlineKeyboardMarkup {
+pub fn card_actions_keyboard(card_id: &str, lang: AppLanguage) -> InlineKeyboardMarkup {
+    let (mv_label, del_label) = match lang {
+        AppLanguage::Ru => ("📂 Сменить полку", "🗑 Удалить"),
+        AppLanguage::En => ("📂 Move shelf", "🗑 Delete"),
+    };
     InlineKeyboardMarkup::new(vec![vec![
-        InlineKeyboardButton::callback("📂 Сменить полку", format!("mv:{card_id}")),
-        InlineKeyboardButton::callback("🗑 Удалить", format!("del:{card_id}")),
+        InlineKeyboardButton::callback(mv_label, format!("mv:{card_id}")),
+        InlineKeyboardButton::callback(del_label, format!("del:{card_id}")),
     ]])
 }
 
@@ -66,14 +72,14 @@ async fn message_handler(bot: Bot, msg: Message, me: Me, state: AppState) -> Han
         return Ok(());
     }
 
-    // 1. Typed commands.
     if let Some(text) = msg.text() {
         if let Ok(cmd) = BotCommands::parse(text, me.username()) {
             return handle_command(bot, msg, cmd, state).await;
         }
     }
 
-    // 2. Voice or audio messages.
+    let lang = state.current_lang().await;
+
     if let Some(voice) = msg.voice() {
         let path = download_telegram_media(&bot, &voice.file.id, "ogg", &state).await?;
         let item = state
@@ -87,11 +93,18 @@ async fn message_handler(bot: Bot, msg: Message, me: Me, state: AppState) -> Han
             )
             .await?;
         let mode = state.current_mode().await;
-        let reply = format!(
-            "🎙 Голосовое в очереди (ID {}, режим: {mode}).{}",
-            item.id,
-            idle_hint(mode)
-        );
+        let reply = match lang {
+            AppLanguage::Ru => format!(
+                "🎙 Голосовое в очереди (ID {}, режим: {mode}).{}",
+                item.id,
+                idle_hint(mode, lang)
+            ),
+            AppLanguage::En => format!(
+                "🎙 Voice note queued (ID {}, mode: {mode}).{}",
+                item.id,
+                idle_hint(mode, lang)
+            ),
+        };
         bot.send_message(msg.chat.id, reply).await?;
         if mode == RuntimeMode::Instant {
             state.notify_new_item();
@@ -118,22 +131,25 @@ async fn message_handler(bot: Bot, msg: Message, me: Me, state: AppState) -> Han
             )
             .await?;
         let mode = state.current_mode().await;
-        bot.send_message(
-            msg.chat.id,
-            format!(
+        let reply = match lang {
+            AppLanguage::Ru => format!(
                 "🎧 Аудио в очереди (ID {}, режим: {mode}).{}",
                 item.id,
-                idle_hint(mode)
+                idle_hint(mode, lang)
             ),
-        )
-        .await?;
+            AppLanguage::En => format!(
+                "🎧 Audio queued (ID {}, mode: {mode}).{}",
+                item.id,
+                idle_hint(mode, lang)
+            ),
+        };
+        bot.send_message(msg.chat.id, reply).await?;
         if mode == RuntimeMode::Instant {
             state.notify_new_item();
         }
         return Ok(());
     }
 
-    // 3. Plain text / links / photo captions.
     let (kind, body) = if let Some(text) = msg.text() {
         (InputKind::Text, text.to_string())
     } else if msg.photo().is_some() {
@@ -142,20 +158,28 @@ async fn message_handler(bot: Bot, msg: Message, me: Me, state: AppState) -> Han
                 (InputKind::PhotoCaption, caption.to_string())
             }
             _ => {
-                bot.send_message(
-                    msg.chat.id,
-                    "Добавь подпись к фото, чтобы я понял, на какую полку его сохранить.",
-                )
-                .await?;
+                let prompt = match lang {
+                    AppLanguage::Ru => {
+                        "Добавь подпись к фото, чтобы я понял, на какую полку его сохранить."
+                    }
+                    AppLanguage::En => {
+                        "Add a caption to the photo so I know which shelf to save it to."
+                    }
+                };
+                bot.send_message(msg.chat.id, prompt).await?;
                 return Ok(());
             }
         }
     } else {
-        bot.send_message(
-            msg.chat.id,
-            "Пока я понимаю текст, ссылки, голосовые, аудио и фото с подписью.",
-        )
-        .await?;
+        let reply = match lang {
+            AppLanguage::Ru => {
+                "Пока я понимаю текст, ссылки, голосовые, аудио и фото с подписью."
+            }
+            AppLanguage::En => {
+                "I currently support text, links, voice notes, audio, and captioned photos."
+            }
+        };
+        bot.send_message(msg.chat.id, reply).await?;
         return Ok(());
     };
 
@@ -164,15 +188,19 @@ async fn message_handler(bot: Bot, msg: Message, me: Me, state: AppState) -> Han
         .enqueue(msg.chat.id.0, user_id, kind, Some(body), None)
         .await?;
     let mode = state.current_mode().await;
-    bot.send_message(
-        msg.chat.id,
-        format!(
+    let reply = match lang {
+        AppLanguage::Ru => format!(
             "📥 Принял в очередь (ID {}, режим: {mode}).{}",
             item.id,
-            idle_hint(mode)
+            idle_hint(mode, lang)
         ),
-    )
-    .await?;
+        AppLanguage::En => format!(
+            "📥 Queued (ID {}, mode: {mode}).{}",
+            item.id,
+            idle_hint(mode, lang)
+        ),
+    };
+    bot.send_message(msg.chat.id, reply).await?;
     if mode == RuntimeMode::Instant {
         state.notify_new_item();
     }
@@ -180,14 +208,23 @@ async fn message_handler(bot: Bot, msg: Message, me: Me, state: AppState) -> Han
 }
 
 async fn handle_command(bot: Bot, msg: Message, cmd: Command, state: AppState) -> HandlerResult {
+    let lang = state.current_lang().await;
     match cmd {
         Command::Start => {
-            let text = format!(
-                "Привет! Я Secretar — локальный секретарь для твоего Obsidian Vault.\n\n\
+            let text = match lang {
+                AppLanguage::Ru => format!(
+                    "Привет! Я Secretar — локальный секретарь для твоего Obsidian Vault.\n\n\
 Отправляй голосовые, текст или ссылки: я сложу их в очередь и разберу локальной моделью, \
-не занимая видеокарту, когда ты за ПК.\n\n{}",
-                Command::descriptions()
-            );
+не занимая видеокарту, когда ты за ПК.\nДля английского режима: /lang en\n\n{}",
+                    Command::descriptions()
+                ),
+                AppLanguage::En => format!(
+                    "Hi! I'm Secretar — a local-first personal secretary for your Obsidian Vault.\n\n\
+Send voice notes, text, or links: I queue them and process with local AI when you're idle (0 MB VRAM at rest).\n\
+Switch back to Russian anytime with /lang ru\n\n{}",
+                    Command::descriptions()
+                ),
+            };
             bot.send_message(msg.chat.id, text).await?;
         }
         Command::Help => {
@@ -197,16 +234,17 @@ async fn handle_command(bot: Bot, msg: Message, cmd: Command, state: AppState) -
         Command::Status => {
             let pending = state.queue.pending_count().await.unwrap_or(0);
             let mode = state.current_mode().await;
-            let busy = state
-                .processing
-                .load(std::sync::atomic::Ordering::SeqCst);
+            let busy = state.processing.load(std::sync::atomic::Ordering::SeqCst);
             let idle_secs = state.idle_detector.idle_duration().as_secs();
             let blocker = state
                 .idle_detector
                 .blocking_process_running(&state.config.scheduler.excluded_processes);
-            let blocker_text = blocker.as_deref().unwrap_or("нет");
-            let text = format!(
-                "📊 Статус Secretar\n\
+            let text = match lang {
+                AppLanguage::Ru => {
+                    let blocker_text = blocker.as_deref().unwrap_or("нет");
+                    format!(
+                        "📊 Статус Secretar\n\
+• Язык: {lang}\n\
 • Режим: {mode}\n\
 • В очереди: {pending}\n\
 • Сейчас обрабатывает: {}\n\
@@ -214,53 +252,135 @@ async fn handle_command(bot: Bot, msg: Message, cmd: Command, state: AppState) -
 • Блокирующий процесс: {blocker_text}\n\
 • LLM: {} ({})\n\
 • STT: {}",
-                if busy { "да" } else { "нет" },
-                idle_secs / 60,
-                idle_secs % 60,
-                state.config.scheduler.idle_minutes,
-                state.pipeline.llm_name(),
-                state.config.llm.model,
-                state.pipeline.stt_name(),
-            );
+                        if busy { "да" } else { "нет" },
+                        idle_secs / 60,
+                        idle_secs % 60,
+                        state.config.scheduler.idle_minutes,
+                        state.pipeline.llm_name(),
+                        state.config.llm.model,
+                        state.pipeline.stt_name(),
+                    )
+                }
+                AppLanguage::En => {
+                    let blocker_text = blocker.as_deref().unwrap_or("none");
+                    format!(
+                        "📊 Secretar Status\n\
+• Language: {lang}\n\
+• Mode: {mode}\n\
+• Queued: {pending}\n\
+• Processing: {}\n\
+• PC idle: {}m {}s (threshold: {}m)\n\
+• Blocking process: {blocker_text}\n\
+• LLM: {} ({})\n\
+• STT: {}",
+                        if busy { "yes" } else { "no" },
+                        idle_secs / 60,
+                        idle_secs % 60,
+                        state.config.scheduler.idle_minutes,
+                        state.pipeline.llm_name(),
+                        state.config.llm.model,
+                        state.pipeline.stt_name(),
+                    )
+                }
+            };
             bot.send_message(msg.chat.id, text).await?;
         }
         Command::Process => {
             let pending = state.queue.pending_count().await.unwrap_or(0);
             if pending == 0 {
-                bot.send_message(msg.chat.id, "Очередь пуста — обрабатывать нечего.")
-                    .await?;
+                let text = match lang {
+                    AppLanguage::Ru => "Очередь пуста — обрабатывать нечего.",
+                    AppLanguage::En => "The queue is empty — nothing to process.",
+                };
+                bot.send_message(msg.chat.id, text).await?;
             } else {
                 state.request_manual_process();
-                bot.send_message(
-                    msg.chat.id,
-                    format!("⚙️ Запускаю обработку очереди ({pending} шт.). После завершения выгружу VRAM."),
-                )
-                .await?;
+                let text = match lang {
+                    AppLanguage::Ru => format!(
+                        "⚙️ Запускаю обработку очереди ({pending} шт.). После завершения выгружу VRAM."
+                    ),
+                    AppLanguage::En => format!(
+                        "⚙️ Processing queue ({pending} item(s)). VRAM will be unloaded right after."
+                    ),
+                };
+                bot.send_message(msg.chat.id, text).await?;
             }
         }
         Command::Mode(raw_mode) => {
             let trimmed = raw_mode.trim();
             if trimmed.is_empty() {
                 let current = state.current_mode().await;
-                bot.send_message(
-                    msg.chat.id,
-                    format!("Текущий режим: {current}\nДоступны: /mode idle, /mode instant, /mode manual"),
-                )
-                .await?;
+                let text = match lang {
+                    AppLanguage::Ru => format!(
+                        "Текущий режим: {current}\nДоступны: /mode idle, /mode instant, /mode manual"
+                    ),
+                    AppLanguage::En => format!(
+                        "Current mode: {current}\nAvailable: /mode idle, /mode instant, /mode manual"
+                    ),
+                };
+                bot.send_message(msg.chat.id, text).await?;
             } else {
                 match RuntimeMode::from_str(trimmed) {
                     Ok(new_mode) => {
                         state.set_mode(new_mode).await;
                         info!(mode = %new_mode, "switched runtime mode via Telegram");
-                        bot.send_message(msg.chat.id, format!("Режим переключён на: {new_mode}"))
-                            .await?;
+                        let text = match lang {
+                            AppLanguage::Ru => format!("Режим переключён на: {new_mode}"),
+                            AppLanguage::En => format!("Mode switched to: {new_mode}"),
+                        };
+                        bot.send_message(msg.chat.id, text).await?;
                     }
                     Err(_) => {
-                        bot.send_message(
-                            msg.chat.id,
-                            "Неизвестный режим. Используй: /mode idle, /mode instant или /mode manual",
-                        )
-                        .await?;
+                        let text = match lang {
+                            AppLanguage::Ru => {
+                                "Неизвестный режим. Используй: /mode idle, /mode instant или /mode manual"
+                            }
+                            AppLanguage::En => {
+                                "Unknown mode. Use: /mode idle, /mode instant, or /mode manual"
+                            }
+                        };
+                        bot.send_message(msg.chat.id, text).await?;
+                    }
+                }
+            }
+        }
+        Command::Lang(raw_lang) => {
+            let trimmed = raw_lang.trim();
+            if trimmed.is_empty() {
+                let text = match lang {
+                    AppLanguage::Ru => format!(
+                        "Текущий язык: {lang}\nПереключение: /lang ru или /lang en\n\
+(Меняет язык Whisper, LLM, карточек и источников поиска: КиберЛенинка / OpenAlex + DOAJ + Wikipedia)"
+                    ),
+                    AppLanguage::En => format!(
+                        "Current language: {lang}\nSwitch with: /lang ru or /lang en\n\
+(Changes Whisper, LLM, cards, and search sources: CyberLeninka / OpenAlex + DOAJ + Wikipedia)"
+                    ),
+                };
+                bot.send_message(msg.chat.id, text).await?;
+            } else {
+                match AppLanguage::from_str(trimmed) {
+                    Ok(new_lang) => {
+                        state.pipeline.set_language(new_lang).await;
+                        info!(lang = %new_lang, "switched language via Telegram");
+                        let text = match new_lang {
+                            AppLanguage::En => {
+                                "🌐 Language switched to English!\n\
+Whisper, LLM, Obsidian cards, and article/movie search now use English sources (OpenAlex, DOAJ, EN Wikipedia)."
+                            }
+                            AppLanguage::Ru => {
+                                "🌐 Язык переключён на русский!\n\
+Whisper, LLM, карточки Obsidian и поиск статей/фильмов теперь используют русские источники (КиберЛенинка, RU Wikipedia)."
+                            }
+                        };
+                        bot.send_message(msg.chat.id, text).await?;
+                    }
+                    Err(_) => {
+                        let text = match lang {
+                            AppLanguage::Ru => "Используй: /lang ru или /lang en",
+                            AppLanguage::En => "Use: /lang ru or /lang en",
+                        };
+                        bot.send_message(msg.chat.id, text).await?;
                     }
                 }
             }
@@ -268,10 +388,19 @@ async fn handle_command(bot: Bot, msg: Message, cmd: Command, state: AppState) -
         Command::Shelves => {
             let shelves = state.vault.list_shelves().await?;
             let counts = state.vault.shelf_counts().await?;
-            let mut lines = vec!["📚 Полки:".to_string()];
+            let header = match lang {
+                AppLanguage::Ru => "📚 Полки:".to_string(),
+                AppLanguage::En => "📚 Shelves:".to_string(),
+            };
+            let mut lines = vec![header];
             for s in shelves {
                 let n = counts.get(&s.name).copied().unwrap_or(0);
-                lines.push(format!("• {} — {} шт.", s.name, n));
+                let unit = if lang == AppLanguage::En {
+                    "items"
+                } else {
+                    "шт."
+                };
+                lines.push(format!("• {} — {} {unit}", s.name, n));
             }
             bot.send_message(msg.chat.id, lines.join("\n")).await?;
         }
@@ -283,9 +412,17 @@ async fn handle_command(bot: Bot, msg: Message, cmd: Command, state: AppState) -
             };
             let cards = state.vault.list_cards(filter, 10).await?;
             if cards.is_empty() {
-                bot.send_message(msg.chat.id, "Пока ничего не найдено.").await?;
+                let text = match lang {
+                    AppLanguage::Ru => "Пока ничего не найдено.",
+                    AppLanguage::En => "No cards found yet.",
+                };
+                bot.send_message(msg.chat.id, text).await?;
             } else {
-                let mut lines = vec!["🗂 Последние карточки:".to_string()];
+                let header = match lang {
+                    AppLanguage::Ru => "🗂 Последние карточки:".to_string(),
+                    AppLanguage::En => "🗂 Recent cards:".to_string(),
+                };
+                let mut lines = vec![header];
                 for c in cards {
                     lines.push(format!(
                         "• [{}] {} ({})",
@@ -299,15 +436,25 @@ async fn handle_command(bot: Bot, msg: Message, cmd: Command, state: AppState) -
         }
         Command::Find(query) => {
             if query.trim().is_empty() {
-                bot.send_message(msg.chat.id, "Использование: /find <слово или тег>")
-                    .await?;
+                let text = match lang {
+                    AppLanguage::Ru => "Использование: /find <слово или тег>",
+                    AppLanguage::En => "Usage: /find <keyword or tag>",
+                };
+                bot.send_message(msg.chat.id, text).await?;
             } else {
                 let cards = state.vault.search_cards(query.trim(), 10).await?;
                 if cards.is_empty() {
-                    bot.send_message(msg.chat.id, "По этому запросу ничего не найдено.")
-                        .await?;
+                    let text = match lang {
+                        AppLanguage::Ru => "По этому запросу ничего не найдено.",
+                        AppLanguage::En => "No matches found.",
+                    };
+                    bot.send_message(msg.chat.id, text).await?;
                 } else {
-                    let mut lines = vec![format!("🔎 Результаты по «{}»:", query.trim())];
+                    let header = match lang {
+                        AppLanguage::Ru => format!("🔎 Результаты по «{}»:", query.trim()),
+                        AppLanguage::En => format!("🔎 Results for \"{}\":", query.trim()),
+                    };
+                    let mut lines = vec![header];
                     for c in cards {
                         lines.push(format!("• [{}] {}", c.shelf, c.title));
                     }
@@ -334,6 +481,8 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
         return Ok(());
     };
 
+    let lang = state.current_lang().await;
+
     if let Some(card_id) = data.strip_prefix("mv:") {
         let shelves = state.vault.list_shelves().await?;
         let mut rows: Vec<Vec<InlineKeyboardButton>> = Vec::new();
@@ -349,8 +498,12 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
                 .collect();
             rows.push(row);
         }
+        let cancel_label = match lang {
+            AppLanguage::Ru => "↩️ Отмена",
+            AppLanguage::En => "↩️ Cancel",
+        };
         rows.push(vec![InlineKeyboardButton::callback(
-            "↩️ Отмена",
+            cancel_label,
             format!("cancel:{card_id}"),
         )]);
         bot.edit_message_reply_markup(message.chat.id, message.id)
@@ -370,28 +523,44 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
         };
         match state.vault.move_card(card_id, &target.name).await {
             Ok(moved) => {
-                let text = format!("📂 Перенёс «{}» в полку «{}».", moved.title, moved.shelf);
+                let text = match lang {
+                    AppLanguage::Ru => {
+                        format!("📂 Перенёс «{}» в полку «{}».", moved.title, moved.shelf)
+                    }
+                    AppLanguage::En => {
+                        format!("📂 Moved \"{}\" to \"{}\".", moved.title, moved.shelf)
+                    }
+                };
                 bot.edit_text(message, text).await?;
             }
             Err(err) => {
-                bot.edit_text(message, format!("⚠️ Не удалось перенести: {err}"))
-                    .await?;
+                let text = match lang {
+                    AppLanguage::Ru => format!("⚠️ Не удалось перенести: {err}"),
+                    AppLanguage::En => format!("⚠️ Failed to move card: {err}"),
+                };
+                bot.edit_text(message, text).await?;
             }
         }
     } else if let Some(card_id) = data.strip_prefix("del:") {
         match state.vault.delete_card(card_id).await {
             Ok(removed) => {
-                bot.edit_text(message, format!("🗑 Удалена карточка: {}", removed.title))
-                    .await?;
+                let text = match lang {
+                    AppLanguage::Ru => format!("🗑 Удалена карточка: {}", removed.title),
+                    AppLanguage::En => format!("🗑 Deleted card: {}", removed.title),
+                };
+                bot.edit_text(message, text).await?;
             }
             Err(err) => {
-                bot.edit_text(message, format!("⚠️ Не удалось удалить: {err}"))
-                    .await?;
+                let text = match lang {
+                    AppLanguage::Ru => format!("⚠️ Не удалось удалить: {err}"),
+                    AppLanguage::En => format!("⚠️ Failed to delete card: {err}"),
+                };
+                bot.edit_text(message, text).await?;
             }
         }
     } else if let Some(card_id) = data.strip_prefix("cancel:") {
         bot.edit_message_reply_markup(message.chat.id, message.id)
-            .reply_markup(card_actions_keyboard(card_id))
+            .reply_markup(card_actions_keyboard(card_id, lang))
             .await?;
     }
 
@@ -412,10 +581,17 @@ async fn download_telegram_media(
     Ok(dest_path)
 }
 
-fn idle_hint(mode: RuntimeMode) -> &'static str {
-    match mode {
-        RuntimeMode::Idle => " Разберу, когда отойдёшь от ПК (или нажми /process).",
-        RuntimeMode::Instant => " Запускаю обработку.",
-        RuntimeMode::Manual => " Нажми /process, когда будешь готов.",
+fn idle_hint(mode: RuntimeMode, lang: AppLanguage) -> &'static str {
+    match (mode, lang) {
+        (RuntimeMode::Idle, AppLanguage::Ru) => {
+            " Разберу, когда отойдёшь от ПК (или нажми /process)."
+        }
+        (RuntimeMode::Idle, AppLanguage::En) => {
+            " Will process when you're idle (or send /process)."
+        }
+        (RuntimeMode::Instant, AppLanguage::Ru) => " Запускаю обработку.",
+        (RuntimeMode::Instant, AppLanguage::En) => " Starting processing now.",
+        (RuntimeMode::Manual, AppLanguage::Ru) => " Нажми /process, когда будешь готов.",
+        (RuntimeMode::Manual, AppLanguage::En) => " Send /process when you're ready.",
     }
 }
