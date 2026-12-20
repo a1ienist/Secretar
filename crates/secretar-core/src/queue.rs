@@ -5,6 +5,20 @@ use std::path::{Path, PathBuf};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+/// Builder input for enqueueing an item with optional reply target and album attachments.
+#[derive(Debug, Clone)]
+pub struct NewQueueItem {
+    pub chat_id: i64,
+    pub user_id: u64,
+    pub kind: InputKind,
+    pub text: Option<String>,
+    pub media_path: Option<PathBuf>,
+    pub original_filename: Option<String>,
+    pub reply_target_card_id: Option<String>,
+    pub extra_media_paths: Vec<PathBuf>,
+    pub was_voice: bool,
+}
+
 /// Persistent local queue backed by `<data_dir>/queue/items.json` and `media/`.
 pub struct QueueStore {
     items_path: PathBuf,
@@ -71,16 +85,34 @@ impl QueueStore {
         media_path: Option<PathBuf>,
         original_filename: Option<String>,
     ) -> CoreResult<QueuedItem> {
-        let _guard = self.lock.lock().await;
-        let mut items = self.read_unlocked()?;
-        let item = QueuedItem {
-            id: Uuid::new_v4().simple().to_string()[..8].to_string(),
+        self.enqueue_full(NewQueueItem {
             chat_id,
             user_id,
             kind,
             text,
             media_path,
             original_filename,
+            reply_target_card_id: None,
+            extra_media_paths: Vec::new(),
+            was_voice: false,
+        })
+        .await
+    }
+
+    pub async fn enqueue_full(&self, req: NewQueueItem) -> CoreResult<QueuedItem> {
+        let _guard = self.lock.lock().await;
+        let mut items = self.read_unlocked()?;
+        let item = QueuedItem {
+            id: Uuid::new_v4().simple().to_string()[..8].to_string(),
+            chat_id: req.chat_id,
+            user_id: req.user_id,
+            kind: req.kind,
+            text: req.text,
+            media_path: req.media_path,
+            original_filename: req.original_filename,
+            reply_target_card_id: req.reply_target_card_id,
+            extra_media_paths: req.extra_media_paths,
+            was_voice: req.was_voice,
             created_at: Utc::now(),
             status: QueueStatus::Pending,
             attempts: 0,
@@ -114,8 +146,12 @@ impl QueueStore {
         item.status = QueueStatus::Done;
         item.last_error = None;
         let media = item.media_path.take();
+        let extra = std::mem::take(&mut item.extra_media_paths);
         self.write_unlocked(&items)?;
         if let Some(path) = media {
+            let _ = std::fs::remove_file(path);
+        }
+        for path in extra {
             let _ = std::fs::remove_file(path);
         }
         Ok(())
@@ -134,13 +170,19 @@ impl QueueStore {
             item.status = QueueStatus::Failed;
         }
         let new_status = item.status;
-        let cleanup_media = if new_status == QueueStatus::Failed {
-            item.media_path.take()
+        let (cleanup_media, cleanup_extra) = if new_status == QueueStatus::Failed {
+            (
+                item.media_path.take(),
+                std::mem::take(&mut item.extra_media_paths),
+            )
         } else {
-            None
+            (None, Vec::new())
         };
         self.write_unlocked(&items)?;
         if let Some(path) = cleanup_media {
+            let _ = std::fs::remove_file(path);
+        }
+        for path in cleanup_extra {
             let _ = std::fs::remove_file(path);
         }
         Ok(new_status)

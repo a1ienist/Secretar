@@ -1,17 +1,22 @@
 pub mod bases;
 pub mod index;
+pub mod links;
 pub mod markdown;
+pub mod search;
 
 use crate::config::{default_shelves, AppLanguage};
 use crate::domain::{
-    CardAction, CardIndexEntry, EnrichedMetadata, ExtractedItem, SavedCard, ShelfInfo,
+    CardAction, CardIndexEntry, EnrichedMetadata, ExtractedItem, RelinkStats, SavedCard,
+    ShelfInfo, VaultSearchHit,
 };
 use crate::error::{CoreError, CoreResult};
 use crate::vault::bases::{render_home_markdown, render_shelf_base};
 use crate::vault::index::CardIndex;
+use crate::vault::links::{card_wikilink, compute_symmetric_link_graph, wikilink_target};
 use crate::vault::markdown::{
-    parse_existing_card_sections, pick_description, render_card_markdown, replace_frontmatter_shelf,
-    sanitize_filename, CardRenderData,
+    is_completed_status, parse_existing_card_sections, pick_description, remove_wikilink_target,
+    render_card_markdown, replace_frontmatter_shelf, replace_related_links_section,
+    sanitize_filename, update_wikilink_target, CardRenderData,
 };
 use chrono::Utc;
 use std::collections::HashMap;
@@ -438,6 +443,7 @@ impl VaultManager {
             user_notes,
             tags: item.tags.clone(),
             aliases: aliases.clone(),
+            related_links: Vec::new(),
             transcripts,
             is_diary: item.is_diary,
         };
@@ -477,6 +483,8 @@ impl VaultManager {
             summary: summary.clone(),
             created_at,
         })?;
+
+        let _ = self.sync_links_for_card_unlocked(&card_id, lang);
 
         Ok(SavedCard {
             id: card_id,
@@ -667,6 +675,7 @@ impl VaultManager {
             user_notes,
             tags: tags.clone(),
             aliases: aliases.clone(),
+            related_links: old.related_links,
             transcripts,
             is_diary: item.is_diary,
         };
@@ -696,6 +705,8 @@ impl VaultManager {
         entry.tags = tags.clone();
         entry.summary = summary.clone();
         self.index.upsert(entry.clone())?;
+
+        let _ = self.sync_links_for_card_unlocked(&entry.id, lang);
 
         Ok(SavedCard {
             id: entry.id,
@@ -751,28 +762,558 @@ impl VaultManager {
             let _ = std::fs::remove_file(&old_path);
         }
 
+        let old_target = wikilink_target(&entry).to_string();
         let new_name = new_path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("card.md");
         entry.shelf = shelf.name;
         entry.rel_path = format!("{}/{}", shelf.folder, new_name);
+        let new_target = wikilink_target(&entry).to_string();
         self.index.upsert(entry.clone())?;
+
+        if old_target != new_target {
+            if let Ok(all) = self.index.load() {
+                for other in all {
+                    if other.id == entry.id {
+                        continue;
+                    }
+                    let path = self.vault_path.join(&other.rel_path);
+                    if let Ok(content) = std::fs::read_to_string(&path) {
+                        if let Some(updated_md) =
+                            update_wikilink_target(&content, &old_target, &new_target, &entry.title)
+                        {
+                            let tmp = path.with_extension("md.tmp");
+                            let _ = std::fs::write(&tmp, updated_md)
+                                .and_then(|_| std::fs::rename(&tmp, &path));
+                        }
+                    }
+                }
+            }
+        }
         Ok(entry)
     }
 
-    /// Delete a card file from the Vault and remove it from the index.
+    /// Delete a card file from the Vault, remove it from the index, and clean incoming wikilinks.
     pub async fn delete_card(&self, card_id: &str) -> CoreResult<CardIndexEntry> {
         let _guard = self.lock.lock().await;
         let entry = self
             .index
             .remove(card_id)?
             .ok_or_else(|| CoreError::NotFound(format!("card '{card_id}' not found")))?;
+        let old_target = wikilink_target(&entry).to_string();
         let path = self.vault_path.join(&entry.rel_path);
         if path.exists() {
             std::fs::remove_file(&path)?;
         }
+
+        if let Ok(all) = self.index.load() {
+            for other in all {
+                let other_path = self.vault_path.join(&other.rel_path);
+                if let Ok(content) = std::fs::read_to_string(&other_path) {
+                    if let Some(cleaned) = remove_wikilink_target(&content, &old_target) {
+                        let tmp = other_path.with_extension("md.tmp");
+                        let _ = std::fs::write(&tmp, cleaned)
+                            .and_then(|_| std::fs::rename(&tmp, &other_path));
+                    }
+                }
+            }
+        }
         Ok(entry)
+    }
+
+    /// Toggle a card between its backlog and completed status (e.g. "хочу посмотреть" ↔ "просмотрено").
+    pub async fn toggle_card_status(
+        &self,
+        card_id: &str,
+        lang: AppLanguage,
+    ) -> CoreResult<SavedCard> {
+        let _guard = self.lock.lock().await;
+        let mut entry = self
+            .index
+            .get(card_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("card '{card_id}' not found")))?;
+        let file_path = self.vault_path.join(&entry.rel_path);
+        if !file_path.exists() {
+            return Err(CoreError::NotFound(format!(
+                "card file '{}' no longer exists",
+                file_path.display()
+            )));
+        }
+
+        let existing_md = std::fs::read_to_string(&file_path)?;
+        let old = parse_existing_card_sections(&existing_md);
+        let current_status = old.status.as_deref().unwrap_or(&entry.status);
+        let new_status = if is_completed_status(current_status) {
+            backlog_status_for_shelf(&entry.shelf, lang)
+        } else {
+            completed_status_for_shelf(&entry.shelf, lang)
+        };
+
+        let current_rating = entry.rating;
+        self.write_quick_card_update_unlocked(&mut entry, old, new_status, current_rating, lang)
+    }
+
+    /// Set a 1..=10 rating on a card and automatically promote backlog status to completed.
+    pub async fn set_card_rating(
+        &self,
+        card_id: &str,
+        rating: f32,
+        lang: AppLanguage,
+    ) -> CoreResult<SavedCard> {
+        let clamped = rating.clamp(1.0, 10.0);
+        let rounded = (clamped * 10.0).round() / 10.0;
+        let _guard = self.lock.lock().await;
+        let mut entry = self
+            .index
+            .get(card_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("card '{card_id}' not found")))?;
+        let file_path = self.vault_path.join(&entry.rel_path);
+        if !file_path.exists() {
+            return Err(CoreError::NotFound(format!(
+                "card file '{}' no longer exists",
+                file_path.display()
+            )));
+        }
+
+        let existing_md = std::fs::read_to_string(&file_path)?;
+        let old = parse_existing_card_sections(&existing_md);
+        let current_status = old.status.clone().unwrap_or_else(|| entry.status.clone());
+        let new_status = if is_completed_status(&current_status) {
+            current_status
+        } else {
+            completed_status_for_shelf(&entry.shelf, lang)
+        };
+
+        self.write_quick_card_update_unlocked(&mut entry, old, new_status, Some(rounded), lang)
+    }
+
+    /// Apply freshly fetched online metadata & cover without overwriting user notes, rating, status, or links.
+    pub async fn apply_enrichment_refresh(
+        &self,
+        card_id: &str,
+        enriched: &EnrichedMetadata,
+        cover_filename: Option<&str>,
+        lang: AppLanguage,
+    ) -> CoreResult<SavedCard> {
+        let _guard = self.lock.lock().await;
+        let mut entry = self
+            .index
+            .get(card_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("card '{card_id}' not found")))?;
+        let file_path = self.vault_path.join(&entry.rel_path);
+        if !file_path.exists() {
+            return Err(CoreError::NotFound(format!(
+                "card file '{}' no longer exists",
+                file_path.display()
+            )));
+        }
+
+        let existing_md = std::fs::read_to_string(&file_path)?;
+        let old = parse_existing_card_sections(&existing_md);
+        let is_diary = {
+            let sl = entry.shelf.to_lowercase();
+            sl.contains("дневник") || sl.contains("diary")
+        };
+
+        let title = old.title.clone().unwrap_or_else(|| entry.title.clone());
+        let status = old.status.clone().unwrap_or_else(|| entry.status.clone());
+        let rating = old.rating.or(entry.rating);
+        let item_type = old
+            .item_type
+            .clone()
+            .unwrap_or_else(|| guess_item_type(&entry.shelf));
+
+        // Prefer newly verified enrichment metadata over stale/unverified legacy values.
+        let source_url = enriched
+            .source_url
+            .clone()
+            .or(old.source_url)
+            .unwrap_or_default();
+        let author_or_creator = enriched
+            .author_or_creator
+            .clone()
+            .or(old.author_or_creator)
+            .unwrap_or_default();
+        let year = enriched.year.or(old.year);
+
+        let cover_rel_path = cover_filename
+            .map(|name| format!("assets/{name}"))
+            .or(old.cover_rel_path.filter(|p| self.vault_path.join(p).exists()))
+            .or(entry
+                .cover_rel_path
+                .clone()
+                .filter(|p| self.vault_path.join(p).exists()))
+            .unwrap_or_default();
+
+        let attach_rel = old
+            .attachment_rel_path
+            .or(entry.attachment_rel_path.clone())
+            .unwrap_or_default();
+
+        let short_description = enriched.short_description.clone().unwrap_or_default();
+        let summary = if !short_description.is_empty() {
+            short_description.clone()
+        } else if let Some(desc) = enriched.description.as_deref().filter(|s| !s.trim().is_empty())
+        {
+            desc.trim().to_string()
+        } else {
+            old.summary
+                .clone()
+                .unwrap_or_else(|| entry.summary.clone())
+        };
+
+        let description_body = if is_diary {
+            String::new()
+        } else {
+            pick_description(enriched, &summary, "", &old.description_body)
+        };
+
+        let mut aliases = entry.aliases.clone();
+        for a in old.aliases {
+            push_unique_ci(&mut aliases, &a);
+        }
+        for a in &enriched.aliases {
+            push_unique_ci(&mut aliases, a);
+        }
+        if let Some(ref et) = enriched.title {
+            if !et.trim().eq_ignore_ascii_case(&title) {
+                push_unique_ci(&mut aliases, et.trim());
+            }
+        }
+
+        let created_at = old.created.unwrap_or(entry.created_at);
+        let render_data = CardRenderData {
+            lang,
+            id: entry.id.clone(),
+            title: title.clone(),
+            shelf: entry.shelf.clone(),
+            item_type,
+            status: status.clone(),
+            rating,
+            created: created_at,
+            updated: Some(Utc::now()),
+            source_url,
+            cover_rel_path: cover_rel_path.clone(),
+            attachment_rel_path: attach_rel.clone(),
+            author_or_creator,
+            year,
+            summary: summary.clone(),
+            short_description,
+            description_body,
+            user_notes: old.user_notes,
+            tags: if old.tags.is_empty() {
+                entry.tags.clone()
+            } else {
+                old.tags
+            },
+            aliases: aliases.clone(),
+            related_links: old.related_links,
+            transcripts: old.transcripts,
+            is_diary,
+        };
+
+        let md = render_card_markdown(&render_data);
+        let tmp_path = file_path.with_extension("md.tmp");
+        std::fs::write(&tmp_path, md)?;
+        std::fs::rename(&tmp_path, &file_path)?;
+
+        let cover_opt = if cover_rel_path.is_empty() {
+            None
+        } else {
+            Some(cover_rel_path)
+        };
+        let attach_opt = if attach_rel.is_empty() {
+            None
+        } else {
+            Some(attach_rel)
+        };
+
+        entry.aliases = aliases;
+        entry.cover_rel_path = cover_opt.clone();
+        entry.attachment_rel_path = attach_opt.clone();
+        entry.summary = summary.clone();
+        entry.tags = render_data.tags.clone();
+        self.index.upsert(entry.clone())?;
+
+        let _ = self.sync_links_for_card_unlocked(&entry.id, lang);
+
+        Ok(SavedCard {
+            id: entry.id,
+            title,
+            shelf: entry.shelf,
+            status,
+            rating,
+            file_path,
+            cover_rel_path: cover_opt,
+            attachment_rel_path: attach_opt,
+            tags: render_data.tags,
+            summary,
+            created_shelf: false,
+            updated_existing: true,
+        })
+    }
+
+    fn write_quick_card_update_unlocked(
+        &self,
+        entry: &mut CardIndexEntry,
+        old: crate::vault::markdown::ExistingCardData,
+        new_status: String,
+        new_rating: Option<f32>,
+        lang: AppLanguage,
+    ) -> CoreResult<SavedCard> {
+        let file_path = self.vault_path.join(&entry.rel_path);
+        let is_diary = {
+            let sl = entry.shelf.to_lowercase();
+            sl.contains("дневник") || sl.contains("diary")
+        };
+        let title = old.title.clone().unwrap_or_else(|| entry.title.clone());
+        let item_type = old
+            .item_type
+            .clone()
+            .unwrap_or_else(|| guess_item_type(&entry.shelf));
+        let cover_rel_path = old
+            .cover_rel_path
+            .or_else(|| entry.cover_rel_path.clone())
+            .unwrap_or_default();
+        let attach_rel = old
+            .attachment_rel_path
+            .or_else(|| entry.attachment_rel_path.clone())
+            .unwrap_or_default();
+        let summary = old
+            .summary
+            .clone()
+            .unwrap_or_else(|| entry.summary.clone());
+        let tags = if old.tags.is_empty() {
+            entry.tags.clone()
+        } else {
+            old.tags
+        };
+        let aliases = if old.aliases.is_empty() {
+            entry.aliases.clone()
+        } else {
+            old.aliases
+        };
+
+        let render_data = CardRenderData {
+            lang,
+            id: entry.id.clone(),
+            title: title.clone(),
+            shelf: entry.shelf.clone(),
+            item_type,
+            status: new_status.clone(),
+            rating: new_rating,
+            created: old.created.unwrap_or(entry.created_at),
+            updated: Some(Utc::now()),
+            source_url: old.source_url.unwrap_or_default(),
+            cover_rel_path: cover_rel_path.clone(),
+            attachment_rel_path: attach_rel.clone(),
+            author_or_creator: old.author_or_creator.unwrap_or_default(),
+            year: old.year,
+            summary: summary.clone(),
+            short_description: summary.clone(),
+            description_body: old.description_body,
+            user_notes: old.user_notes,
+            tags: tags.clone(),
+            aliases: aliases.clone(),
+            related_links: old.related_links,
+            transcripts: old.transcripts,
+            is_diary,
+        };
+
+        let md = render_card_markdown(&render_data);
+        let tmp_path = file_path.with_extension("md.tmp");
+        std::fs::write(&tmp_path, md)?;
+        std::fs::rename(&tmp_path, &file_path)?;
+
+        let cover_opt = if cover_rel_path.is_empty() {
+            None
+        } else {
+            Some(cover_rel_path)
+        };
+        let attach_opt = if attach_rel.is_empty() {
+            None
+        } else {
+            Some(attach_rel)
+        };
+
+        entry.status = new_status.clone();
+        entry.rating = new_rating;
+        self.index.upsert(entry.clone())?;
+
+        Ok(SavedCard {
+            id: entry.id.clone(),
+            title,
+            shelf: entry.shelf.clone(),
+            status: new_status,
+            rating: new_rating,
+            file_path,
+            cover_rel_path: cover_opt,
+            attachment_rel_path: attach_opt,
+            tags,
+            summary,
+            created_shelf: false,
+            updated_existing: true,
+        })
+    }
+
+    /// Return non-diary on-disk cards missing a valid cover, missing `source_url`, or using legacy formatting.
+    pub async fn cards_needing_refresh(&self) -> CoreResult<Vec<CardIndexEntry>> {
+        let _guard = self.lock.lock().await;
+        let entries = self.index.load()?;
+        let mut need = Vec::new();
+        for entry in entries {
+            let sl = entry.shelf.to_lowercase();
+            if sl.contains("дневник") || sl.contains("diary") {
+                continue;
+            }
+            let path = self.vault_path.join(&entry.rel_path);
+            if !path.exists() {
+                continue;
+            }
+            let cover_ok = entry
+                .cover_rel_path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .map(|p| self.vault_path.join(p).exists())
+                .unwrap_or(false);
+            let md = std::fs::read_to_string(&path).unwrap_or_default();
+            let old = parse_existing_card_sections(&md);
+            let has_source = old
+                .source_url
+                .as_deref()
+                .map(|u| !u.trim().is_empty())
+                .unwrap_or(false);
+            let is_legacy = !md.contains("> [!info]");
+            if !cover_ok || !has_source || is_legacy {
+                need.push(entry);
+            }
+        }
+        Ok(need)
+    }
+
+    /// Remove ghost records from `cards_index.json` whose `.md` file was deleted on disk.
+    pub async fn prune_missing_entries(&self) -> CoreResult<usize> {
+        let _guard = self.lock.lock().await;
+        let entries = self.index.load()?;
+        let before = entries.len();
+        let kept: Vec<CardIndexEntry> = entries
+            .into_iter()
+            .filter(|e| self.vault_path.join(&e.rel_path).exists())
+            .collect();
+        let removed = before - kept.len();
+        if removed > 0 {
+            self.index.save(&kept)?;
+        }
+        Ok(removed)
+    }
+
+    /// Return all index entries whose `.md` files exist on disk, sorted newest first.
+    pub async fn all_existing_cards(&self) -> CoreResult<Vec<CardIndexEntry>> {
+        let _guard = self.lock.lock().await;
+        let mut entries: Vec<CardIndexEntry> = self
+            .index
+            .load()?
+            .into_iter()
+            .filter(|e| self.vault_path.join(&e.rel_path).exists())
+            .collect();
+        entries.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+        Ok(entries)
+    }
+
+    /// Rank on-disk cards for a natural-language question using pure-Rust scoring.
+    pub async fn search_ranked(
+        &self,
+        query: &str,
+        top_k: usize,
+    ) -> CoreResult<Vec<VaultSearchHit>> {
+        let _guard = self.lock.lock().await;
+        let entries = self.index.load()?;
+        Ok(search::rank_cards_for_query(
+            &self.vault_path,
+            &entries,
+            query,
+            top_k,
+        ))
+    }
+
+    /// Rebuild bidirectional `[[wikilinks]]` across the entire Vault (zero LLM, zero VRAM).
+    pub async fn relink_all(&self, lang: AppLanguage) -> CoreResult<RelinkStats> {
+        let _guard = self.lock.lock().await;
+        let raw_entries = self.index.load()?;
+        let entries: Vec<CardIndexEntry> = raw_entries
+            .into_iter()
+            .filter(|e| self.vault_path.join(&e.rel_path).exists())
+            .collect();
+        let graph = compute_symmetric_link_graph(&self.vault_path, &entries);
+
+        let mut cards_updated = 0usize;
+        let mut total_links = 0usize;
+
+        for entry in &entries {
+            let neighbors = graph.get(&entry.id).cloned().unwrap_or_default();
+            total_links += neighbors.len();
+            let wikilinks: Vec<String> = neighbors.iter().map(card_wikilink).collect();
+
+            let path = self.vault_path.join(&entry.rel_path);
+            let Ok(original) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let normalized = original.replace("\r\n", "\n");
+            let updated = replace_related_links_section(&normalized, &wikilinks, lang);
+            if updated != normalized {
+                let tmp = path.with_extension("md.tmp");
+                std::fs::write(&tmp, updated)?;
+                std::fs::rename(&tmp, &path)?;
+                cards_updated += 1;
+            }
+        }
+
+        Ok(RelinkStats {
+            cards_scanned: entries.len(),
+            cards_updated,
+            total_links,
+        })
+    }
+
+    fn sync_links_for_card_unlocked(&self, card_id: &str, lang: AppLanguage) -> CoreResult<()> {
+        let entries: Vec<CardIndexEntry> = self
+            .index
+            .load()?
+            .into_iter()
+            .filter(|e| self.vault_path.join(&e.rel_path).exists())
+            .collect();
+        let graph = compute_symmetric_link_graph(&self.vault_path, &entries);
+
+        let target_neighbors = graph.get(card_id).cloned().unwrap_or_default();
+        let mut ids_to_sync: Vec<String> = vec![card_id.to_string()];
+        for n in &target_neighbors {
+            if !ids_to_sync.contains(&n.id) {
+                ids_to_sync.push(n.id.clone());
+            }
+        }
+
+        for id in ids_to_sync {
+            let Some(entry) = entries.iter().find(|e| e.id == id) else {
+                continue;
+            };
+            let wikilinks: Vec<String> = graph
+                .get(&id)
+                .map(|list| list.iter().map(card_wikilink).collect())
+                .unwrap_or_default();
+            let path = self.vault_path.join(&entry.rel_path);
+            if let Ok(original) = std::fs::read_to_string(&path) {
+                let normalized = original.replace("\r\n", "\n");
+                let updated = replace_related_links_section(&normalized, &wikilinks, lang);
+                if updated != normalized {
+                    let tmp = path.with_extension("md.tmp");
+                    let _ = std::fs::write(&tmp, updated)
+                        .and_then(|_| std::fs::rename(&tmp, &path));
+                }
+            }
+        }
+
+        Ok(())
     }
 
     pub async fn get_card(&self, card_id: &str) -> CoreResult<Option<CardIndexEntry>> {
@@ -796,7 +1337,12 @@ impl VaultManager {
                     .unwrap_or_else(|_| normalize_key(requested))
             });
 
-        let mut entries = self.index.load()?;
+        let mut entries: Vec<CardIndexEntry> = self
+            .index
+            .load()?
+            .into_iter()
+            .filter(|e| self.vault_path.join(&e.rel_path).exists())
+            .collect();
         entries.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         if let Some(key) = filter_key {
             entries.retain(|e| normalize_key(&e.shelf) == key);
@@ -813,7 +1359,12 @@ impl VaultManager {
             return Ok(Vec::new());
         }
 
-        let mut entries = self.index.load()?;
+        let mut entries: Vec<CardIndexEntry> = self
+            .index
+            .load()?
+            .into_iter()
+            .filter(|e| self.vault_path.join(&e.rel_path).exists())
+            .collect();
         entries.sort_by_key(|a| std::cmp::Reverse(a.created_at));
 
         let mut matches = Vec::new();
@@ -856,6 +1407,73 @@ fn split_filename_ext(name: &str) -> (String, String) {
         }
     }
     (name.to_string(), String::new())
+}
+
+fn guess_item_type(shelf: &str) -> String {
+    let sl = shelf.to_lowercase();
+    if sl.contains("фильм") || sl.contains("movie") {
+        "movie".to_string()
+    } else if sl.contains("книг") || sl.contains("book") {
+        "book".to_string()
+    } else if sl.contains("видео") || sl.contains("video") {
+        "video".to_string()
+    } else if sl.contains("стат") || sl.contains("article") {
+        "article".to_string()
+    } else if sl.contains("дневник") || sl.contains("diary") {
+        "diary".to_string()
+    } else {
+        "note".to_string()
+    }
+}
+
+fn completed_status_for_shelf(shelf: &str, lang: AppLanguage) -> String {
+    let sl = shelf.to_lowercase();
+    if sl.contains("фильм") || sl.contains("видео") || sl.contains("movie") || sl.contains("video")
+    {
+        match lang {
+            AppLanguage::Ru => "просмотрено",
+            AppLanguage::En => "watched",
+        }
+    } else if sl.contains("книг") || sl.contains("стат") || sl.contains("book") || sl.contains("article")
+    {
+        match lang {
+            AppLanguage::Ru => "прочитано",
+            AppLanguage::En => "read",
+        }
+    } else {
+        match lang {
+            AppLanguage::Ru => "готово",
+            AppLanguage::En => "done",
+        }
+    }
+    .to_string()
+}
+
+fn backlog_status_for_shelf(shelf: &str, lang: AppLanguage) -> String {
+    let sl = shelf.to_lowercase();
+    if sl.contains("фильм") || sl.contains("movie") {
+        match lang {
+            AppLanguage::Ru => "хочу посмотреть",
+            AppLanguage::En => "to watch",
+        }
+    } else if sl.contains("видео") || sl.contains("video") {
+        match lang {
+            AppLanguage::Ru => "посмотреть позже",
+            AppLanguage::En => "watch later",
+        }
+    } else if sl.contains("книг") || sl.contains("стат") || sl.contains("book") || sl.contains("article")
+    {
+        match lang {
+            AppLanguage::Ru => "хочу прочитать",
+            AppLanguage::En => "to read",
+        }
+    } else {
+        match lang {
+            AppLanguage::Ru => "записано",
+            AppLanguage::En => "recorded",
+        }
+    }
+    .to_string()
 }
 
 fn default_status_for_lang(shelf: &ShelfInfo, lang: AppLanguage) -> String {
@@ -1105,6 +1723,118 @@ mod tests {
         assert_eq!(moved.shelf, "Книги");
         mgr.delete_card(&saved.id).await.expect("delete");
         assert!(mgr.get_card(&saved.id).await.unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn toggle_rating_refresh_and_bidirectional_links() {
+        let root = std::env::temp_dir().join(format!("secretar-v2test-{}", Uuid::new_v4().simple()));
+        let vault_dir = root.join("vault");
+        let data_dir = root.join("data");
+        let mgr = VaultManager::new(vault_dir.clone(), &data_dir, false).expect("vault mgr");
+        mgr.ensure_initialized().await.expect("init");
+
+        let movie = ExtractedItem {
+            action: CardAction::Create,
+            target_card_id: None,
+            title: "Заводной апельсин".into(),
+            shelf: "Фильмы".into(),
+            create_new_shelf: false,
+            item_type: "movie".into(),
+            status: "хочу посмотреть".into(),
+            rating: None,
+            summary: "Фильм Кубрика.".into(),
+            body_markdown: String::new(),
+            user_notes: None,
+            tags: vec!["антиутопия".into(), "классика".into()],
+            source_url: None,
+            search_query: None,
+            author_or_creator: None,
+            year: None,
+            is_diary: false,
+        };
+        let saved_movie = mgr
+            .save_card(&movie, &EnrichedMetadata::default(), None, None, false, AppLanguage::Ru)
+            .await
+            .unwrap();
+
+        // Toggle backlog -> completed -> backlog.
+        let toggled = mgr.toggle_card_status(&saved_movie.id, AppLanguage::Ru).await.unwrap();
+        assert_eq!(toggled.status, "просмотрено");
+        let toggled_back = mgr.toggle_card_status(&saved_movie.id, AppLanguage::Ru).await.unwrap();
+        assert_eq!(toggled_back.status, "хочу посмотреть");
+
+        // Set rating promotes status automatically.
+        let rated = mgr.set_card_rating(&saved_movie.id, 9.0, AppLanguage::Ru).await.unwrap();
+        assert_eq!(rated.rating, Some(9.0));
+        assert_eq!(rated.status, "просмотрено");
+
+        // Refresh enriches metadata while keeping rating & status.
+        let refreshed = mgr
+            .apply_enrichment_refresh(
+                &saved_movie.id,
+                &EnrichedMetadata {
+                    short_description: Some("культовый фильм Стэнли Кубрика".into()),
+                    year: Some(1971),
+                    author_or_creator: Some("Стэнли Кубрик".into()),
+                    source_url: Some("https://ru.wikipedia.org/wiki/clockwork".into()),
+                    ..Default::default()
+                },
+                None,
+                AppLanguage::Ru,
+            )
+            .await
+            .unwrap();
+        assert_eq!(refreshed.rating, Some(9.0));
+        assert_eq!(refreshed.status, "просмотрено");
+        assert_eq!(mgr.cards_needing_refresh().await.unwrap().len(), 1); // still missing cover
+
+        // Save a diary card mentioning the movie -> auto bidirectional links!
+        let diary = ExtractedItem {
+            action: CardAction::Create,
+            target_card_id: None,
+            title: "Мысли о свободе воли".into(),
+            shelf: "Дневник".into(),
+            create_new_shelf: false,
+            item_type: "diary".into(),
+            status: "записано".into(),
+            rating: None,
+            summary: "Размышления после просмотра.".into(),
+            body_markdown: "Пересмотрел Заводной апельсин — сильное кино.".into(),
+            user_notes: Some("Пересмотрел Заводной апельсин — сильное кино.".into()),
+            tags: vec!["философия".into()],
+            source_url: None,
+            search_query: None,
+            author_or_creator: None,
+            year: None,
+            is_diary: true,
+        };
+        let saved_diary = mgr
+            .save_card(&diary, &EnrichedMetadata::default(), None, None, false, AppLanguage::Ru)
+            .await
+            .unwrap();
+
+        let movie_md = std::fs::read_to_string(&saved_movie.file_path).unwrap();
+        let diary_md = std::fs::read_to_string(&saved_diary.file_path).unwrap();
+        assert!(movie_md.contains("[[Дневник/Мысли о свободе воли|Мысли о свободе воли]]"));
+        assert!(diary_md.contains("[[Фильмы/Заводной апельсин|Заводной апельсин]]"));
+
+        // Relink stats reflect both sides.
+        let stats = mgr.relink_all(AppLanguage::Ru).await.unwrap();
+        assert_eq!(stats.cards_scanned, 2);
+        assert_eq!(stats.total_links, 2);
+
+        // Moving diary updates link inside movie.
+        mgr.move_card(&saved_diary.id, "Статьи").await.unwrap();
+        let movie_after_move = std::fs::read_to_string(&saved_movie.file_path).unwrap();
+        assert!(movie_after_move.contains("[[Статьи/Мысли о свободе воли|Мысли о свободе воли]]"));
+
+        // Deleting diary removes dead link inside movie.
+        mgr.delete_card(&saved_diary.id).await.unwrap();
+        let movie_after_del = std::fs::read_to_string(&saved_movie.file_path).unwrap();
+        assert!(!movie_after_del.contains("Мысли о свободе воли"));
+        assert!(!movie_after_del.contains("## Связанные заметки"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

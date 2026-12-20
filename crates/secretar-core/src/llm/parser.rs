@@ -1,5 +1,7 @@
 use crate::config::AppLanguage;
-use crate::domain::{ArticleDigest, CardAction, ExtractedItem, ExtractionBatch};
+use crate::domain::{
+    ArticleDigest, CardAction, ExtractedItem, ExtractionBatch, VaultQaLlmResponse,
+};
 use crate::error::{CoreError, CoreResult};
 
 /// Strip Qwen3-style `<think>...</think>` blocks and markdown code fences, then extract JSON.
@@ -307,6 +309,56 @@ pub fn parse_article_digest(raw: &str) -> CoreResult<ArticleDigest> {
     Ok(digest)
 }
 
+/// Parse an LLM Q&A JSON response, gracefully falling back to plain prose if JSON fails.
+pub fn parse_qa_response(raw: &str) -> CoreResult<VaultQaLlmResponse> {
+    let cleaned = clean_llm_json(raw);
+    if let Ok(mut parsed) = serde_json::from_str::<VaultQaLlmResponse>(&cleaned) {
+        parsed.answer = parsed.answer.trim().to_string();
+        let mut deduped = Vec::new();
+        for id in parsed.cited_card_ids {
+            let trimmed = id.trim().to_string();
+            if !trimmed.is_empty() && !deduped.iter().any(|existing: &String| existing == &trimmed)
+            {
+                deduped.push(trimmed);
+            }
+        }
+        parsed.cited_card_ids = deduped;
+        if !parsed.answer.is_empty() {
+            return Ok(parsed);
+        }
+    }
+
+    // Fallback: strip <think> blocks and fences and return plain text answer.
+    let mut plain = raw.trim().to_string();
+    loop {
+        let lower = plain.to_lowercase();
+        let Some(start) = lower.find("<think>") else {
+            break;
+        };
+        if let Some(rel_end) = lower[start..].find("</think>") {
+            let end = start + rel_end + "</think>".len();
+            plain.replace_range(start..end, "");
+        } else {
+            plain.truncate(start);
+            break;
+        }
+    }
+    let unfenced = plain
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim()
+        .to_string();
+    if unfenced.is_empty() {
+        return Err(CoreError::Llm("LLM returned an empty Q&A answer".to_string()));
+    }
+    Ok(VaultQaLlmResponse {
+        answer: unfenced,
+        cited_card_ids: Vec::new(),
+    })
+}
+
 fn truncate_chars(s: &str, max_chars: usize) -> String {
     let mut chars = s.chars();
     let collected: String = chars.by_ref().take(max_chars).collect();
@@ -464,5 +516,24 @@ mod tests {
         let digest = parse_article_digest(raw).expect("digest");
         assert_eq!(digest.key_points.len(), 2);
         assert_eq!(digest.tags, vec!["антиутопия", "свобода-воли"]);
+    }
+
+    #[test]
+    fn parses_qa_json_and_plain_fallback() {
+        let raw_json = r#"<think>ищу</think>
+```json
+{
+  "answer": "Советую посмотреть LA Confidential.",
+  "cited_card_ids": ["70bad41a", " 70bad41a ", "18a0ca7f"]
+}
+```"#;
+        let qa = parse_qa_response(raw_json).expect("qa json");
+        assert_eq!(qa.answer, "Советую посмотреть LA Confidential.");
+        assert_eq!(qa.cited_card_ids, vec!["70bad41a", "18a0ca7f"]);
+
+        let plain = "<think>hmm</think>Посмотри «Заводной апельсин» — у тебя оценка 10.";
+        let fallback = parse_qa_response(plain).expect("qa plain fallback");
+        assert!(fallback.answer.contains("Заводной апельсин"));
+        assert!(fallback.cited_card_ids.is_empty());
     }
 }

@@ -88,6 +88,7 @@ pub struct CardRenderData {
     pub user_notes: String,
     pub tags: Vec<String>,
     pub aliases: Vec<String>,
+    pub related_links: Vec<String>,
     pub transcripts: Vec<String>,
     pub is_diary: bool,
 }
@@ -111,6 +112,7 @@ pub struct ExistingCardData {
     pub aliases: Vec<String>,
     pub description_body: String,
     pub user_notes: String,
+    pub related_links: Vec<String>,
     pub transcripts: Vec<String>,
 }
 
@@ -275,6 +277,20 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
         out.push_str("\n\n");
     }
 
+    if !data.related_links.is_empty() {
+        let heading = if is_en {
+            "## Related Notes"
+        } else {
+            "## Связанные заметки"
+        };
+        out.push_str(heading);
+        out.push_str("\n\n");
+        for link in &data.related_links {
+            out.push_str(&format!("- {link}\n"));
+        }
+        out.push('\n');
+    }
+
     if !data.transcripts.is_empty() {
         let t_heading = if is_en {
             "Original Transcript"
@@ -318,9 +334,9 @@ fn source_label(url: &str, is_en: bool) -> &'static str {
     }
 }
 
-pub fn status_emoji(status: &str) -> &'static str {
+pub fn is_completed_status(status: &str) -> bool {
     let lower = status.trim().to_lowercase();
-    if matches!(
+    matches!(
         lower.as_str(),
         "просмотрено"
             | "прочитано"
@@ -332,7 +348,12 @@ pub fn status_emoji(status: &str) -> &'static str {
             | "done"
             | "rated"
             | "completed"
-    ) {
+    )
+}
+
+pub fn status_emoji(status: &str) -> &'static str {
+    let lower = status.trim().to_lowercase();
+    if is_completed_status(&lower) {
         "✅"
     } else if lower.contains("запис") || lower == "recorded" {
         "📝"
@@ -397,6 +418,20 @@ pub fn parse_existing_card_sections(markdown: &str) -> ExistingCardData {
         .or_else(|| extract_section(body, "## Заметка"))
         .or_else(|| extract_section(body, "## Note"))
         .unwrap_or_default();
+
+    if let Some(rel_sec) = extract_section(body, "## Связанные заметки")
+        .or_else(|| extract_section(body, "## Related Notes"))
+    {
+        for line in rel_sec.lines() {
+            let trimmed = line.trim();
+            if let Some(item) = trimmed.strip_prefix("- ") {
+                let link = item.trim();
+                if link.starts_with("[[") && link.ends_with("]]") {
+                    data.related_links.push(link.to_string());
+                }
+            }
+        }
+    }
 
     data
 }
@@ -520,6 +555,163 @@ pub fn replace_frontmatter_shelf(markdown: &str, new_shelf: &str) -> String {
     format!("---\n{}{}", new_lines.join("\n"), rest)
 }
 
+/// Surgically remove any `## Связанные заметки` / `## Related Notes` section (for clean link scanning).
+pub fn strip_related_links_section(markdown: &str) -> String {
+    let normalized = markdown.replace("\r\n", "\n");
+    let Some((start, end)) = find_related_links_span(&normalized) else {
+        return normalized;
+    };
+    let before = normalized[..start].trim_end();
+    let after = normalized[end..].trim_start();
+    if before.is_empty() {
+        after.to_string()
+    } else if after.is_empty() {
+        format!("{before}\n")
+    } else {
+        format!("{before}\n\n{after}")
+    }
+}
+
+/// Surgically replace, insert, or remove the `## Связанные заметки` / `## Related Notes` section
+/// without touching any other part of the Markdown card (preserving legacy cards intact).
+pub fn replace_related_links_section(
+    markdown: &str,
+    links: &[String],
+    default_lang: AppLanguage,
+) -> String {
+    let normalized = markdown.replace("\r\n", "\n");
+    let heading = if normalized.contains("## Related Notes") {
+        "## Related Notes"
+    } else if normalized.contains("## Связанные заметки") {
+        "## Связанные заметки"
+    } else if normalized.contains("> [!info] Card")
+        || (default_lang == AppLanguage::En && !normalized.contains("> [!info] Карточка"))
+    {
+        "## Related Notes"
+    } else {
+        "## Связанные заметки"
+    };
+
+    let base = strip_related_links_section(&normalized);
+    if links.is_empty() {
+        return base;
+    }
+
+    let mut block = format!("{heading}\n\n");
+    for link in links {
+        block.push_str(&format!("- {link}\n"));
+    }
+
+    if let Some(quote_pos) = base
+        .find("> [!quote]- Исходная расшифровка")
+        .or_else(|| base.find("> [!quote]- Original Transcript"))
+    {
+        let before = base[..quote_pos].trim_end();
+        let after = base[quote_pos..].trim_start();
+        format!("{before}\n\n{block}\n{after}")
+    } else {
+        format!("{}\n\n{block}", base.trim_end())
+    }
+}
+
+fn find_related_links_span(text: &str) -> Option<(usize, usize)> {
+    let start = text
+        .find("\n## Связанные заметки")
+        .map(|i| i + 1)
+        .or_else(|| text.find("\n## Related Notes").map(|i| i + 1))
+        .or_else(|| {
+            if text.starts_with("## Связанные заметки") || text.starts_with("## Related Notes") {
+                Some(0)
+            } else {
+                None
+            }
+        })?;
+    let after_start = &text[start..];
+    let after_first_line = after_start.find('\n').map(|i| i + 1).unwrap_or(after_start.len());
+    let rest = &after_start[after_first_line..];
+    let rel_end = rest
+        .find("\n## ")
+        .or_else(|| rest.find("\n> [!quote]-"))
+        .map(|i| after_first_line + i)
+        .unwrap_or(after_start.len());
+    Some((start, start + rel_end))
+}
+
+/// Rewrite `[[old_target|...]]` wikilinks to `[[new_target|title]]` after moving a card.
+/// Returns `Some(updated)` only when the file actually changed.
+pub fn update_wikilink_target(
+    markdown: &str,
+    old_target: &str,
+    new_target: &str,
+    title: &str,
+) -> Option<String> {
+    let needle = format!("[[{old_target}|");
+    let bare = format!("[[{old_target}]]");
+    if !markdown.contains(&needle) && !markdown.contains(&bare) {
+        return None;
+    }
+
+    let mut out = String::with_capacity(markdown.len() + 16);
+    let mut changed = false;
+    let mut rest = markdown;
+    while let Some(pos) = rest.find(&needle) {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + needle.len()..];
+        if let Some(close) = after.find("]]") {
+            let label = &after[..close];
+            let final_label = if label.is_empty() { title } else { label };
+            out.push_str(&format!("[[{new_target}|{final_label}]]"));
+            rest = &after[close + 2..];
+            changed = true;
+        } else {
+            out.push_str(&needle);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+
+    if out.contains(&bare) {
+        out = out.replace(&bare, &format!("[[{new_target}|{title}]]"));
+        changed = true;
+    }
+
+    if changed { Some(out) } else { None }
+}
+
+/// Remove dead `- [[old_target|...]]` entries after deleting a card.
+/// Drops the entire `## Связанные заметки` / `## Related Notes` section if it becomes empty.
+pub fn remove_wikilink_target(markdown: &str, old_target: &str) -> Option<String> {
+    let needle_pipe = format!("[[{old_target}|");
+    let needle_bare = format!("[[{old_target}]]");
+    if !markdown.contains(&needle_pipe) && !markdown.contains(&needle_bare) {
+        return None;
+    }
+
+    let normalized = markdown.replace("\r\n", "\n");
+    let filtered_lines: Vec<&str> = normalized
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !(trimmed.starts_with("- ")
+                && (trimmed.contains(&needle_pipe) || trimmed.contains(&needle_bare)))
+        })
+        .collect();
+    let mut result = filtered_lines.join("\n");
+    if normalized.ends_with('\n') {
+        result.push('\n');
+    }
+
+    // If related notes section is now empty, strip the dangling header.
+    let parsed = parse_existing_card_sections(&result);
+    if parsed.related_links.is_empty()
+        && (result.contains("## Связанные заметки") || result.contains("## Related Notes"))
+    {
+        result = strip_related_links_section(&result);
+    }
+
+    Some(result)
+}
+
 /// Helper to pick the best encyclopedic description string when creating/updating a card.
 pub fn pick_description(
     enriched: &EnrichedMetadata,
@@ -576,6 +768,7 @@ mod tests {
             user_notes: "Great noir.".into(),
             tags: vec!["noir".into()],
             aliases: vec!["LA Confidential".into()],
+            related_links: vec!["[[Книги/Джеймс Эллрой|Джеймс Эллрой]]".into()],
             transcripts: vec!["Rate LA Confidential 10".into()],
             is_diary: false,
         };
@@ -585,12 +778,49 @@ mod tests {
         assert!(md.contains("> - **Rating:** ⭐️ 10 / 10"));
         assert!(md.contains("## Description"));
         assert!(md.contains("## My Notes"));
+        assert!(md.contains("## Related Notes"));
         assert!(md.contains("> [!quote]- Original Transcript"));
 
         let parsed = parse_existing_card_sections(&md);
         assert_eq!(parsed.rating, Some(10.0));
         assert_eq!(parsed.user_notes, "Great noir.");
         assert_eq!(parsed.transcripts.len(), 1);
+        assert_eq!(
+            parsed.related_links,
+            vec!["[[Книги/Джеймс Эллрой|Джеймс Эллрой]]"]
+        );
+    }
+
+    #[test]
+    fn surgical_related_links_replace_move_and_delete() {
+        let base = "---\nid: \"1\"\ntitle: \"A\"\n---\n\n# A\n\n> [!info] Карточка\n\n## Описание\nТекст.\n\n> [!quote]- Исходная расшифровка\n> Оригинал\n";
+        let linked = replace_related_links_section(
+            base,
+            &["[[Фильмы/LA Confidential|LA Confidential]]".to_string()],
+            AppLanguage::Ru,
+        );
+        assert!(linked.contains("## Связанные заметки"));
+        assert!(linked.contains("- [[Фильмы/LA Confidential|LA Confidential]]"));
+        assert!(linked.contains("> [!quote]- Исходная расшифровка"));
+        assert!(
+            linked.find("## Связанные заметки").unwrap()
+                < linked.find("> [!quote]- Исходная расшифровка").unwrap()
+        );
+
+        let moved = update_wikilink_target(
+            &linked,
+            "Фильмы/LA Confidential",
+            "Книги/LA Confidential",
+            "LA Confidential",
+        )
+        .expect("updated target");
+        assert!(moved.contains("[[Книги/LA Confidential|LA Confidential]]"));
+
+        let removed =
+            remove_wikilink_target(&moved, "Книги/LA Confidential").expect("removed link");
+        assert!(!removed.contains("LA Confidential"));
+        assert!(!removed.contains("## Связанные заметки"));
+        assert!(removed.contains("> [!quote]- Исходная расшифровка"));
     }
 
     #[test]

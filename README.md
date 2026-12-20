@@ -17,6 +17,10 @@
   - When a real article is fetched or found, the local LLM turns it into a structured knowledge digest (summary, key takeaways, and readable `###` subsections).
   - Offline or network failure? Errors are logged as warnings and cards still save cleanly from local LLM data.
 - **Wikipedia-style Obsidian cards & `.base` shelves:** Each record gets a clean frontmatter schema, local cover in `assets/`, infobox callout (`> [!info] Card`), separated description vs personal notes, and collapsed original transcripts. Media shelves automatically split wishlist vs completed galleries (`cards`) plus sortable `table` views.
+- **Conversational Vault Q&A (`/ask` + voice/text auto-detect):** Ask *"What movie should I watch tonight?"* or *"Summarize my diary notes"* by command or naturally via voice/text. Pure-Rust keyword/intent search feeds grounded Vault context to the local LLM and unloads VRAM right back to **0 MB**. If a game from `excluded_processes` is running in `idle` mode, Secretar answers instantly offline with a one-tap `⚡ Answer with AI now` button.
+- **Interactive card controls & Telegram Reply updates:** Every card message comes with quick buttons (`✅ Watched/Read/Done`, `⭐️ Rate 1–10`, `🔄 Refresh`, `📂 Shelf`, `🗑 Delete`), and swiping **Reply** on any card message in Telegram deterministically updates that exact `.md` file. Use `/refresh` to re-enrich legacy/offline cards missing covers or sources (0 MB VRAM).
+- **Smart burst & album merging (~4s window):** Consecutive Telegram photo albums (`media_group_id`) and complementary description + file/photo/voice pairs (e.g. a forwarded book description followed by its `.epub`) automatically merge into a single record without fusing unrelated plain-text posts.
+- **Bidirectional Obsidian `[[wikilinks]]` (`/relink`):** Cards automatically cross-link in `## Related Notes` / `## Связанные заметки` by direct/inflected title & alias mentions and shared rare tags (2+, up to 5 links per card). Moving or deleting a card keeps links clean across the whole Vault. Run `/relink` anytime with 0 MB VRAM.
 - **Multi-topic voice splitting:** One voice note mentioning both a movie and a diary thought splits into separate cards automatically.
 - **Document & photo ingestion (up to 20 MB):** Forward `.epub`, `.fb2`, `.fb2.zip`, `.pdf`, `.docx`, `.txt`, `.md`, `.html`, or photos — Secretar extracts metadata, embedded book covers, and opening text, stores the attachment in `files/`, links it inside the Infobox, summarizes documents and forwarded long posts into structured Obsidian articles, and merges files with matching existing cards without duplicates.
 - **Swappable AI backends:** Pipeline logic depends only on traits (`LlmProvider`, `Transcriber`, `Enricher`, `IdleDetector`), currently supporting **Ollama**, **OpenAI-compatible / managed `llama-server` (Vulkan)**, and one-shot **`whisper-cli`**.
@@ -35,6 +39,9 @@
 | `/help` | Show available commands |
 | `/status` | Language, mode, queue size, PC idle time, blocking process, backends |
 | `/process` | Process queued items right now (and unload VRAM afterwards) |
+| `/ask <question>` | Ask your Vault anything (grounded Q&A, 0 MB VRAM afterwards) |
+| `/refresh` | Re-enrich incomplete cards missing covers/sources (0 MB VRAM) |
+| `/relink` | Rebuild bidirectional `[[wikilinks]]` across the Vault (0 MB VRAM) |
 | `/mode <idle\|instant\|manual>` | Switch scheduler mode |
 | `/lang <ru\|en>` | Switch active language (Whisper, LLM, search sources, cards, UI) |
 | `/shelves` | List shelves and card counts |

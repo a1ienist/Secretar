@@ -1732,6 +1732,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "secretar-core",
+ "serde",
+ "serde_json",
  "teloxide",
  "tokio",
  "tracing",

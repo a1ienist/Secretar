@@ -4,7 +4,9 @@ pub mod parser;
 pub mod prompt;
 
 use crate::config::{AppLanguage, LlmBackendKind, LlmConfig};
-use crate::domain::{ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo};
+use crate::domain::{
+    ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo, VaultQaLlmResponse,
+};
 use crate::error::CoreResult;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -32,6 +34,14 @@ pub trait LlmProvider: Send + Sync {
         article_text: &str,
         lang: AppLanguage,
     ) -> CoreResult<ArticleDigest>;
+
+    /// Answer a user's question strictly grounded in the provided Vault context.
+    async fn answer_question(
+        &self,
+        question: &str,
+        vault_context: &str,
+        lang: AppLanguage,
+    ) -> CoreResult<VaultQaLlmResponse>;
 
     /// Unload the model / stop any managed server process so VRAM returns to 0 MB.
     async fn unload(&self) -> CoreResult<()>;

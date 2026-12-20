@@ -1,19 +1,24 @@
 mod idle;
+mod ingest;
+mod msg_links;
 mod scheduler;
 mod telegram;
 
 use anyhow::{Context, Result};
 use idle::WindowsIdleDetector;
+use ingest::BurstBuffer;
+use msg_links::MessageCardMap;
 use scheduler::{spawn_scheduler, AppState};
 use secretar_core::enrich::HybridEnricher;
 use secretar_core::llm::build_llm_provider;
 use secretar_core::stt::build_transcriber;
 use secretar_core::{QueueStore, SecretarConfig, SecretarPipeline, VaultManager};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use teloxide::prelude::*;
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Mutex, Notify, RwLock};
 use tracing::info;
 
 #[tokio::main]
@@ -60,12 +65,19 @@ async fn main() -> Result<()> {
         config.language,
     ));
 
+    let msg_links = Arc::new(MessageCardMap::new(&config.vault.data_dir));
+    let burst_buffer = Arc::new(BurstBuffer::new());
+
     let bot = Bot::new(config.telegram.bot_token.clone());
     let state = AppState {
         mode: Arc::new(RwLock::new(config.scheduler.mode)),
         processing: Arc::new(AtomicBool::new(false)),
         manual_requested: Arc::new(AtomicBool::new(false)),
         notify: Arc::new(Notify::new()),
+        llm_mutex: Arc::new(Mutex::new(())),
+        msg_links,
+        burst_buffer,
+        pending_questions: Arc::new(Mutex::new(HashMap::new())),
         pipeline,
         queue,
         vault,

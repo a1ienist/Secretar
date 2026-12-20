@@ -12,9 +12,10 @@ pub mod vault;
 pub use config::{AppLanguage, LlmBackendKind, RuntimeMode, SecretarConfig, SttBackendKind};
 pub use domain::{
     ArticleDigest, CardAction, CardIndexEntry, EnrichedMetadata, ExtractedItem, ExtractionBatch,
-    InputKind, QueueStatus, QueuedItem, SavedCard, ShelfInfo,
+    InputKind, QueueStatus, QueuedItem, RelinkStats, SavedCard, ShelfInfo, VaultAnswer,
+    VaultQaLlmResponse, VaultSearchHit,
 };
 pub use error::{CoreError, CoreResult};
 pub use pipeline::{ItemOutcome, SecretarPipeline};
-pub use queue::QueueStore;
+pub use queue::{NewQueueItem, QueueStore};
 pub use vault::VaultManager;

@@ -50,6 +50,12 @@ pub struct QueuedItem {
     pub media_path: Option<PathBuf>,
     #[serde(default)]
     pub original_filename: Option<String>,
+    #[serde(default)]
+    pub reply_target_card_id: Option<String>,
+    #[serde(default)]
+    pub extra_media_paths: Vec<PathBuf>,
+    #[serde(default)]
+    pub was_voice: bool,
     pub created_at: DateTime<Utc>,
     pub status: QueueStatus,
     #[serde(default)]
@@ -192,4 +198,38 @@ pub struct CardIndexEntry {
     #[serde(default)]
     pub summary: String,
     pub created_at: DateTime<Utc>,
+}
+
+/// Ranked vault search result with a relevant text excerpt for Q&A or offline fallback.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultSearchHit {
+    pub card: CardIndexEntry,
+    pub score: f32,
+    pub excerpt: String,
+}
+
+/// Raw JSON response from an `LlmProvider::answer_question` call.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VaultQaLlmResponse {
+    #[serde(default)]
+    pub answer: String,
+    #[serde(default)]
+    pub cited_card_ids: Vec<String>,
+}
+
+/// Final answer returned by `SecretarPipeline::ask_vault`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultAnswer {
+    pub answer: String,
+    #[serde(default)]
+    pub cited_cards: Vec<CardIndexEntry>,
+    pub used_llm: bool,
+}
+
+/// Summary statistics from rebuilding bidirectional `[[wikilinks]]` across the Vault.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RelinkStats {
+    pub cards_scanned: usize,
+    pub cards_updated: usize,
+    pub total_links: usize,
 }

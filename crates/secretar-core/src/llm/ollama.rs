@@ -1,8 +1,10 @@
 use crate::config::{AppLanguage, LlmConfig};
-use crate::domain::{ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo};
+use crate::domain::{
+    ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo, VaultQaLlmResponse,
+};
 use crate::error::{CoreError, CoreResult};
-use crate::llm::parser::{parse_article_digest, parse_extraction_batch};
-use crate::llm::prompt::{build_article_summary_prompt, build_system_prompt};
+use crate::llm::parser::{parse_article_digest, parse_extraction_batch, parse_qa_response};
+use crate::llm::prompt::{build_article_summary_prompt, build_qa_prompt, build_system_prompt};
 use crate::llm::LlmProvider;
 use async_trait::async_trait;
 use reqwest::Client;
@@ -172,6 +174,46 @@ impl LlmProvider for OllamaProvider {
 
         let parsed: OllamaChatResponse = resp.json().await?;
         parse_article_digest(&parsed.message.content)
+    }
+
+    async fn answer_question(
+        &self,
+        question: &str,
+        vault_context: &str,
+        lang: AppLanguage,
+    ) -> CoreResult<VaultQaLlmResponse> {
+        let url = format!("{}/api/chat", self.base_url);
+        let (system_prompt, user_prompt) = build_qa_prompt(question, vault_context, lang);
+        let body = OllamaChatRequest {
+            model: &self.model,
+            messages: vec![
+                OllamaMessage {
+                    role: "system",
+                    content: &system_prompt,
+                },
+                OllamaMessage {
+                    role: "user",
+                    content: &user_prompt,
+                },
+            ],
+            stream: false,
+            format: "json",
+            keep_alive: &self.keep_alive,
+            options: OllamaOptions { temperature: 0.2 },
+        };
+
+        debug!(model = %self.model, "answering vault question via Ollama");
+        let resp = self.client.post(&url).json(&body).send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(CoreError::Llm(format!(
+                "Ollama Q&A returned HTTP {status}: {text}"
+            )));
+        }
+
+        let parsed: OllamaChatResponse = resp.json().await?;
+        parse_qa_response(&parsed.message.content)
     }
 
     async fn unload(&self) -> CoreResult<()> {

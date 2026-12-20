@@ -256,3 +256,50 @@ Output format (strict JSON):
         }
     }
 }
+
+/// Build `(system_prompt, user_prompt)` for grounded Q&A over the user's Obsidian Vault.
+pub fn build_qa_prompt(question: &str, vault_context: &str, lang: AppLanguage) -> (String, String) {
+    let clipped_ctx: String = vault_context.chars().take(13_000).collect();
+    match lang {
+        AppLanguage::Ru => {
+            let system = r####"Ты — личный секретарь с доступом к локальной базе знаний (Obsidian Vault). Ответь на вопрос пользователя ТОЛЬКО на основе приведённого каталога и фрагментов карточек.
+Верни СТРОГО валидный JSON без пояснений и без markdown-обёрток.
+
+Правила:
+1. Опирайся ТОЛЬКО на карточки из контекста ниже. НЕ выдумывай несуществующие фильмы, книги, оценки или заметки.
+2. Если подходящей информации в базе нет — честно скажи об этом в "answer" и оставь "cited_card_ids": [].
+3. Отвечай лаконично, дружелюбно и по делу обычным текстом или коротким списком (без Markdown-таблиц).
+4. В "cited_card_ids" перечисли ТОЛЬКО реальные id карточек из контекста, на которые ссылаешься в ответе (максимум 5).
+5. Если пользователь просит порекомендовать что посмотреть/почитать, в первую очередь предлагай карточки со статусом отложенных («хочу посмотреть», «хочу прочитать», «to watch», «to read», «watch later»).
+
+Формат ответа (строго JSON):
+{
+  "answer": "Краткий и полезный ответ по базе...",
+  "cited_card_ids": ["id1", "id2"]
+}"####
+            .to_string();
+            let user = format!("Вопрос пользователя: {question}\n\nКонтекст базы знаний:\n{clipped_ctx}");
+            (system, user)
+        }
+        AppLanguage::En => {
+            let system = r####"You are a personal secretary with access to the user's local Obsidian Vault. Answer the user's question STRICTLY based on the provided catalog and card excerpts.
+Return STRICTLY valid JSON with no extra text or markdown fences.
+
+Rules:
+1. Rely ONLY on the cards provided below. Do NOT invent movies, books, ratings, or notes that are not in the vault.
+2. If the vault does not contain relevant info, state that honestly in "answer" and leave "cited_card_ids": [].
+3. Keep the answer concise, helpful, and readable as plain text or a short bullet list (no Markdown tables).
+4. In "cited_card_ids", include ONLY real card IDs from the context that you reference (up to 5).
+5. When asked what to watch or read, prefer backlog items ("to watch", "to read", "watch later", "хочу посмотреть", "хочу прочитать").
+
+Output format (strict JSON):
+{
+  "answer": "Concise, grounded answer from the vault...",
+  "cited_card_ids": ["id1", "id2"]
+}"####
+            .to_string();
+            let user = format!("User question: {question}\n\nVault context:\n{clipped_ctx}");
+            (system, user)
+        }
+    }
+}
