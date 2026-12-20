@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 pub const DEFAULT_THEME_NAME: &str = "Secretar Midnight Glass";
-pub const THEME_VERSION_MARKER: &str = "/* secretar-glass-theme-v2 */";
+pub const THEME_VERSION_MARKER: &str = "/* secretar-glass-theme-v3 */";
 
 /// Design tokens for one built-in Secretar Liquid Glass theme for Obsidian.
 #[derive(Debug, Clone)]
@@ -351,6 +351,10 @@ body.theme-light {{
   --bases-cards-border-width: 1px;
   --bases-cards-shadow: var(--sg-card-shadow);
   --bases-cards-line-height: 30px;
+  --bases-header-border-width: 0;
+  --bases-header-height: 44px;
+  --bases-header-padding-start: 14px;
+  --bases-header-padding-end: 14px;
   --bases-table-header-background: var(--sg-glass-elevated);
   --bases-table-row-border-width: 1px;
   --metadata-label-width: 11em;
@@ -451,15 +455,31 @@ body.theme-light {{
   padding: 12px 18px 28px;
 }}
 
-.bases-header,
+.bases-header {{
+  background: var(--sg-glass-card) !important;
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid var(--sg-glass-border) !important;
+  border-radius: 14px !important;
+  padding: 4px 14px !important;
+  margin: 0 0 14px 0 !important;
+  min-height: 44px;
+  box-shadow: var(--sg-card-shadow);
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}}
+
 .bases-toolbar {{
-  background: var(--sg-glass-card);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  border: 1px solid var(--sg-glass-border);
-  border-radius: 14px;
-  padding: 8px 14px;
-  margin: 0 0 14px 0;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 100%;
 }}
 
 .bases-cards-group {{
@@ -813,27 +833,39 @@ a.sg-import-btn:hover,
   color: var(--sg-accent-hover);
 }}
 
+.secretar-dashboard .cm-embed-block,
 .secretar-dashboard .internal-embed.bases-embed,
 .secretar-dashboard .internal-embed {{
   border: none !important;
+  box-shadow: none !important;
   padding: 0 !important;
   margin-top: 8px;
   position: relative;
 }}
 
-.secretar-dashboard .internal-embed > .edit-block-button {{
-  top: -34px !important;
-  right: 4px !important;
-  opacity: 0.4;
-  background: transparent;
+.secretar-dashboard .bases-header {{
+  padding-right: 48px !important;
+}}
+
+.secretar-dashboard .cm-embed-block .edit-block-button,
+.secretar-dashboard .internal-embed .edit-block-button {{
+  top: 12px !important;
+  right: 10px !important;
+  opacity: 0.45;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  z-index: 6;
   transition: opacity 150ms ease;
 }}
 
-.secretar-dashboard .internal-embed > .edit-block-button:hover {{
+.secretar-dashboard .cm-embed-block .edit-block-button:hover,
+.secretar-dashboard .internal-embed .edit-block-button:hover {{
   opacity: 1;
 }}
 
-.secretar-dashboard .internal-embed .bases-view {{
+.secretar-dashboard .internal-embed .bases-view,
+.secretar-dashboard .cm-embed-block .bases-view {{
   padding: 4px 0 18px !important;
 }}
 "##,
