@@ -18,6 +18,15 @@ impl InputKind {
     }
 }
 
+/// Whether an extracted item creates a new card or updates an existing one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardAction {
+    #[default]
+    Create,
+    Update,
+}
+
 /// Lifecycle state of an item in the persistent queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,6 +69,10 @@ pub struct ShelfInfo {
 /// Structured item extracted from raw user input by an `LlmProvider`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtractedItem {
+    #[serde(default)]
+    pub action: CardAction,
+    #[serde(default)]
+    pub target_card_id: Option<String>,
     pub title: String,
     pub shelf: String,
     #[serde(default)]
@@ -69,9 +82,13 @@ pub struct ExtractedItem {
     #[serde(default)]
     pub status: String,
     #[serde(default)]
+    pub rating: Option<f32>,
+    #[serde(default)]
     pub summary: String,
     #[serde(default)]
     pub body_markdown: String,
+    #[serde(default)]
+    pub user_notes: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -100,32 +117,47 @@ pub struct ExtractionBatch {
 pub struct EnrichedMetadata {
     pub title: Option<String>,
     pub description: Option<String>,
+    /// Concise factual description (e.g. Wikidata/Wikipedia subtitle).
+    pub short_description: Option<String>,
+    /// Full encyclopedic lead paragraph for `## Описание`.
+    pub extract: Option<String>,
     pub cover_url: Option<String>,
     pub author_or_creator: Option<String>,
     pub year: Option<u16>,
     pub source_url: Option<String>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
-/// Result returned when a card is written to the Obsidian Vault.
+/// Result returned when a card is created or updated in the Obsidian Vault.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedCard {
     /// Short 8-char hex ID (safe for Telegram 64-byte callback payloads).
     pub id: String,
     pub title: String,
     pub shelf: String,
+    pub status: String,
+    pub rating: Option<f32>,
     pub file_path: PathBuf,
     pub cover_rel_path: Option<String>,
     pub tags: Vec<String>,
     pub summary: String,
     pub created_shelf: bool,
+    pub updated_existing: bool,
 }
 
-/// Compact persistent index record for `/list`, `/find`, move, and delete operations.
+/// Compact persistent index record for `/list`, `/find`, move, delete, and LLM matching.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardIndexEntry {
     pub id: String,
     pub title: String,
     pub shelf: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub rating: Option<f32>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
     /// Relative path inside the Vault (using forward slashes for portability).
     pub rel_path: String,
     #[serde(default)]

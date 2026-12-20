@@ -1,5 +1,5 @@
 use crate::config::LlmConfig;
-use crate::domain::{ExtractionBatch, ShelfInfo};
+use crate::domain::{CardIndexEntry, ExtractionBatch, ShelfInfo};
 use crate::error::{CoreError, CoreResult};
 use crate::llm::parser::parse_extraction_batch;
 use crate::llm::prompt::build_system_prompt;
@@ -142,11 +142,12 @@ impl LlmProvider for OpenAiCompatProvider {
         &self,
         raw_text: &str,
         shelves: &[ShelfInfo],
+        existing_cards: &[CardIndexEntry],
     ) -> CoreResult<ExtractionBatch> {
         self.ensure_managed_server().await?;
 
         let url = format!("{}/v1/chat/completions", self.base_url);
-        let system_prompt = build_system_prompt(shelves);
+        let system_prompt = build_system_prompt(shelves, existing_cards);
         let body = ChatRequest {
             model: &self.model,
             messages: vec![
@@ -188,7 +189,7 @@ impl LlmProvider for OpenAiCompatProvider {
             .first()
             .map(|c| c.message.content.as_str())
             .ok_or_else(|| CoreError::Llm("LLM response contained no choices".to_string()))?;
-        parse_extraction_batch(content)
+        parse_extraction_batch(content, raw_text)
     }
 
     async fn unload(&self) -> CoreResult<()> {

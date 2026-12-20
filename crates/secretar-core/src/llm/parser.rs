@@ -1,4 +1,4 @@
-use crate::domain::{ExtractedItem, ExtractionBatch};
+use crate::domain::{CardAction, ExtractedItem, ExtractionBatch};
 use crate::error::{CoreError, CoreResult};
 
 /// Strip Qwen3-style `<think>...</think>` blocks and markdown code fences, then extract JSON.
@@ -48,8 +48,8 @@ pub fn clean_llm_json(raw: &str) -> String {
     unfenced.to_string()
 }
 
-/// Parse an LLM response into a validated `ExtractionBatch`.
-pub fn parse_extraction_batch(raw: &str) -> CoreResult<ExtractionBatch> {
+/// Parse an LLM response into a validated `ExtractionBatch` and filter hallucinated URLs.
+pub fn parse_extraction_batch(raw: &str, user_input: &str) -> CoreResult<ExtractionBatch> {
     let cleaned = clean_llm_json(raw);
     let mut batch: ExtractionBatch = serde_json::from_str(&cleaned).map_err(|err| {
         CoreError::Llm(format!(
@@ -63,12 +63,53 @@ pub fn parse_extraction_batch(raw: &str) -> CoreResult<ExtractionBatch> {
         return Err(CoreError::Llm("LLM returned an empty items list".to_string()));
     }
 
+    let input_lower = user_input.to_lowercase();
+
     for item in &mut batch.items {
         item.title = item.title.trim().to_string();
         item.shelf = item.shelf.trim().to_string();
         if item.shelf.is_empty() {
             item.shelf = "Дневник".to_string();
         }
+        item.target_card_id = item
+            .target_card_id
+            .take()
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty());
+
+        // Validate rating range 0..=10 and round to 1 decimal place.
+        item.rating = item
+            .rating
+            .filter(|r| r.is_finite() && (0.0..=10.0).contains(r))
+            .map(|r| (r * 10.0).round() / 10.0);
+
+        // Strip hallucinated URLs that never appeared in the user's message.
+        item.source_url = item.source_url.take().and_then(|url| {
+            let trimmed = url.trim().to_string();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if url_appears_in_input(&trimmed, &input_lower) {
+                Some(trimmed)
+            } else {
+                None
+            }
+        });
+
+        item.user_notes = item
+            .user_notes
+            .take()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty());
+
+        // Auto-promote wishlist status when user provides a rating.
+        if item.rating.is_some() {
+            let promoted = promote_status_for_rating(&item.shelf, &item.item_type, &item.status);
+            if let Some(new_status) = promoted {
+                item.status = new_status.to_string();
+            }
+        }
+
         item.tags = item
             .tags
             .iter()
@@ -78,6 +119,53 @@ pub fn parse_extraction_batch(raw: &str) -> CoreResult<ExtractionBatch> {
     }
 
     Ok(batch)
+}
+
+fn url_appears_in_input(url: &str, input_lower: &str) -> bool {
+    let url_lower = url.to_lowercase();
+    if input_lower.contains(&url_lower) {
+        return true;
+    }
+    let without_scheme = url_lower
+        .strip_prefix("https://")
+        .or_else(|| url_lower.strip_prefix("http://"))
+        .unwrap_or(&url_lower);
+    let host = without_scheme
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .strip_prefix("www.")
+        .unwrap_or(without_scheme.split('/').next().unwrap_or(""));
+    !host.is_empty() && input_lower.contains(host)
+}
+
+fn promote_status_for_rating(shelf: &str, item_type: &str, current: &str) -> Option<&'static str> {
+    let status_lower = current.trim().to_lowercase();
+    let is_empty_or_wishlist = status_lower.is_empty()
+        || status_lower.contains("хочу")
+        || status_lower.contains("позже")
+        || status_lower.contains("сохранено");
+    if !is_empty_or_wishlist {
+        return None;
+    }
+
+    let shelf_lower = shelf.to_lowercase();
+    let type_lower = item_type.to_lowercase();
+    if shelf_lower.contains("фильм")
+        || shelf_lower.contains("видео")
+        || type_lower == "movie"
+        || type_lower == "video"
+    {
+        Some("просмотрено")
+    } else if shelf_lower.contains("книг")
+        || shelf_lower.contains("стат")
+        || type_lower == "book"
+        || type_lower == "article"
+    {
+        Some("прочитано")
+    } else {
+        Some("оценено")
+    }
 }
 
 /// Safe fallback item so raw user input is NEVER lost if a small LLM emits invalid JSON.
@@ -92,13 +180,17 @@ pub fn fallback_diary_item(raw_text: &str) -> ExtractedItem {
     let source_url = extract_first_url(trimmed);
 
     ExtractedItem {
+        action: CardAction::Create,
+        target_card_id: None,
         title,
         shelf: "Дневник".to_string(),
         create_new_shelf: false,
         item_type: "diary".to_string(),
         status: "записано".to_string(),
+        rating: None,
         summary,
         body_markdown: trimmed.to_string(),
+        user_notes: None,
         tags: vec!["inbox".to_string()],
         source_url,
         author_or_creator: None,
@@ -178,12 +270,65 @@ mod tests {
 ```
 Готово!"##;
 
-        let batch = parse_extraction_batch(raw).expect("valid batch");
+        let batch = parse_extraction_batch(raw, "Хочу посмотреть Интерстеллар").expect("valid");
         assert_eq!(batch.items.len(), 1);
         let item = &batch.items[0];
         assert_eq!(item.title, "Интерстеллар");
         assert_eq!(item.shelf, "Фильмы");
+        assert_eq!(item.action, CardAction::Create);
         assert_eq!(item.tags, vec!["sci-fi", "космос"]);
+    }
+
+    #[test]
+    fn parses_update_rating_and_strips_hallucinated_url() {
+        let raw = r#"{
+          "items": [
+            {
+              "action": "update",
+              "target_card_id": "70bad41a",
+              "title": "LA Confidential",
+              "shelf": "Фильмы",
+              "item_type": "movie",
+              "status": "хочу посмотреть",
+              "rating": 10,
+              "user_notes": "Неплохой нуарчик.",
+              "source_url": "https://www.laconfidential.com",
+              "tags": ["нуар"],
+              "is_diary": false
+            }
+          ]
+        }"#;
+
+        let batch = parse_extraction_batch(raw, "в LA Confidental поставь оценку 10, неплохой нуарчик")
+            .expect("valid update");
+        let item = &batch.items[0];
+        assert_eq!(item.action, CardAction::Update);
+        assert_eq!(item.target_card_id.as_deref(), Some("70bad41a"));
+        assert_eq!(item.rating, Some(10.0));
+        assert_eq!(item.status, "просмотрено");
+        assert_eq!(item.user_notes.as_deref(), Some("Неплохой нуарчик."));
+        assert!(item.source_url.is_none());
+    }
+
+    #[test]
+    fn keeps_real_url_from_user_input() {
+        let raw = r#"{
+          "items": [
+            {
+              "title": "Статья",
+              "shelf": "Статьи",
+              "item_type": "article",
+              "source_url": "https://example.com/post",
+              "tags": []
+            }
+          ]
+        }"#;
+        let batch =
+            parse_extraction_batch(raw, "Почитай https://example.com/post").expect("valid");
+        assert_eq!(
+            batch.items[0].source_url.as_deref(),
+            Some("https://example.com/post")
+        );
     }
 
     #[test]

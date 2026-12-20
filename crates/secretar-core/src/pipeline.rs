@@ -20,7 +20,7 @@ pub struct ItemOutcome {
     pub error: Option<String>,
 }
 
-/// Orchestrates queue draining: STT -> LLM -> Enrichment -> Vault -> guaranteed VRAM unload.
+/// Orchestrates queue draining: STT -> LLM -> Enrichment -> Vault upsert -> guaranteed VRAM unload.
 pub struct SecretarPipeline {
     llm: Arc<dyn LlmProvider>,
     transcriber: Arc<dyn Transcriber>,
@@ -123,8 +123,13 @@ impl SecretarPipeline {
             }
 
             let shelves = self.vault.list_shelves().await?;
+            let existing_cards = self.vault.list_cards(None, 80).await?;
             used_llm = true;
-            let (items, used_fallback) = match self.llm.extract_items(&raw_text, &shelves).await {
+            let (items, used_fallback) = match self
+                .llm
+                .extract_items(&raw_text, &shelves, &existing_cards)
+                .await
+            {
                 Ok(batch) => (batch.items, false),
                 Err(err) => {
                     warn!(
@@ -139,16 +144,44 @@ impl SecretarPipeline {
             let mut saved_cards = Vec::new();
             let mut item_error = None;
             for item in items {
-                let enriched = self.enricher.enrich(&item).await;
-                let cover_filename = if let Some(ref cover_url) = enriched.cover_url {
-                    let cover_stem = format!(
-                        "{}-{}",
-                        sanitize_filename(enriched.title.as_deref().unwrap_or(&item.title)),
-                        &uuid::Uuid::new_v4().simple().to_string()[..6]
-                    );
-                    self.enricher
-                        .download_cover(cover_url, self.vault.assets_dir(), &cover_stem)
-                        .await
+                // If an existing card matches, enrich using its canonical title & shelf
+                // (so e.g. a typo movie review still queries Wikipedia as a film).
+                let existing_match = self
+                    .vault
+                    .find_matching_card(item.target_card_id.as_deref(), &item.title, &[])
+                    .await
+                    .ok()
+                    .flatten();
+
+                let mut enrich_query_item = item.clone();
+                if let Some(ref existing) = existing_match {
+                    enrich_query_item.shelf = existing.shelf.clone();
+                    enrich_query_item.title = existing.title.clone();
+                    enrich_query_item.is_diary =
+                        existing.shelf.to_lowercase().contains("дневник");
+                }
+
+                let enriched = self.enricher.enrich(&enrich_query_item).await;
+                let need_cover = existing_match
+                    .as_ref()
+                    .and_then(|e| e.cover_rel_path.as_ref())
+                    .is_none();
+
+                let cover_filename = if need_cover {
+                    if let Some(ref cover_url) = enriched.cover_url {
+                        let cover_stem = format!(
+                            "{}-{}",
+                            sanitize_filename(
+                                enriched.title.as_deref().unwrap_or(&enrich_query_item.title)
+                            ),
+                            &uuid::Uuid::new_v4().simple().to_string()[..6]
+                        );
+                        self.enricher
+                            .download_cover(cover_url, self.vault.assets_dir(), &cover_stem)
+                            .await
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 };
@@ -156,7 +189,7 @@ impl SecretarPipeline {
                 let include_raw = is_audio || item.is_diary;
                 match self
                     .vault
-                    .save_card(
+                    .upsert_card(
                         &item,
                         &enriched,
                         cover_filename.as_deref(),

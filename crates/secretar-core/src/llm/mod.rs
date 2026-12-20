@@ -4,7 +4,7 @@ pub mod parser;
 pub mod prompt;
 
 use crate::config::{LlmBackendKind, LlmConfig};
-use crate::domain::{ExtractionBatch, ShelfInfo};
+use crate::domain::{CardIndexEntry, ExtractionBatch, ShelfInfo};
 use crate::error::CoreResult;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -15,11 +15,12 @@ pub trait LlmProvider: Send + Sync {
     /// Human-readable backend name for logging and `/status`.
     fn name(&self) -> &str;
 
-    /// Parse raw user text into one or more structured card items.
+    /// Parse raw user text into one or more structured card items (create or update).
     async fn extract_items(
         &self,
         raw_text: &str,
         shelves: &[ShelfInfo],
+        existing_cards: &[CardIndexEntry],
     ) -> CoreResult<ExtractionBatch>;
 
     /// Unload the model / stop any managed server process so VRAM returns to 0 MB.

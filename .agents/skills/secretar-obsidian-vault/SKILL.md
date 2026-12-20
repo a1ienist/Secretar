@@ -14,28 +14,28 @@ Required YAML frontmatter fields:
 - `title`: human-readable title (YAML-quoted)
 - `shelf`: canonical shelf name (e.g. `Фильмы`, `Книги`, `Видео`, `Статьи`, `Дневник`)
 - `type`: item type (`movie`, `book`, `video`, `article`, `diary`, `note`)
-- `status`: workflow status (e.g. `хочу посмотреть`, `хочу прочитать`, `посмотреть позже`, `прочитать позже`, `записано`)
+- `status`: workflow status (e.g. `хочу посмотреть`, `просмотрено`, `хочу прочитать`, `прочитано`, `записано`)
 - `created`: ISO date `YYYY-MM-DD`
-- `source_url`: external URL string (empty `""` if none)
+- `source_url`: verified external URL string (empty `""` if none; never hallucinated)
 - `cover`: vault-relative path to local image (e.g. `assets/interstellar.jpg` or empty `""`)
 - `tags`: YAML list of normalized lowercase Obsidian tags (no `#`, contains at least one non-numeric character)
-- `aliases`: YAML list of alternate names
+- `aliases`: YAML list of alternate names (including original/English titles for fuzzy updates)
 
 Optional metadata fields (include when available):
+- `rating`: numeric `1..=10` (formatted cleanly without `.0`)
+- `updated`: ISO date `YYYY-MM-DD` (set on in-place updates)
 - `author_or_creator`
 - `year`
 - `summary`
 
-## Diary & Voice Transcript Convention
+## Wikipedia-Style Article Template & In-Place Updates
 
-For voice/diary notes:
-1. Keep cleaned, structured prose (remove filler words, add clear title, short summary, and bullet takeaways).
-2. Always preserve the original raw text/transcript in a collapsed Obsidian callout at the bottom:
-
-```markdown
-> [!quote]- Исходная расшифровка
-> Полный исходный текст...
-```
+1. Title header (`# Title`), optional poster embed (`![[assets/<cover>|280]]`).
+2. Clean infobox callout (`> [!info] Карточка`) with `Полка`, `Статус` (emoji), `Оценка` (`⭐️ X / 10`), `Год`, `Режиссёр / Автор`, `Кратко`, and `Источник`.
+3. `## Описание` — verified encyclopedic lead paragraph (Wikipedia / TMDB / enricher), separated from user opinion.
+4. `## Мои заметки` (or `## Заметка` for `Дневник`) — user's rating thoughts, review, or structured diary entry.
+5. `> [!quote]- Исходная расшифровка` — collapsed raw voice transcript(s), preserved across updates (separated by `> ---`).
+6. In-place updates (`VaultManager::upsert_card`) match existing cards by `target_card_id`, exact normalized title/alias, or Levenshtein distance `<= 2` (for length `>= 6`), keeping the original shelf so movie reviews never drift into `Статьи`.
 
 ## Obsidian Bases (`.base`) Strict Rules
 
@@ -47,24 +47,13 @@ When generating or editing `<Shelf>/<Shelf>.base`:
        - 'file.inFolder("Фильмы")'
        - 'file.ext == "md"'
    ```
-2. In the top-level `properties:` section, ALWAYS prefix note frontmatter keys with `note.` (e.g. `note.status`, `note.summary`, `note.cover`, `note.year`, `note.author_or_creator`). Bare names are ignored by Obsidian Bases!
+2. In the top-level `properties:` section, ALWAYS prefix note frontmatter keys with `note.` (including `note.rating` and `note.updated`). Bare names are ignored by Obsidian Bases!
 3. Every `formula.X` referenced in `properties:` or `order:` MUST be defined under `formulas:`.
-4. Wrap formulas containing double quotes in **single quotes** (e.g. `'if(cover, "🖼", "—")'`).
+4. Wrap formulas containing double quotes in **single quotes** (e.g. `'if(rating, "⭐️ " + rating.toString() + "/10", "")'`).
 5. Sort `direction` MUST be uppercase `ASC` or `DESC`.
-6. Never overwrite an existing user-customized `.base` file during `VaultManager::ensure_initialized()`.
-7. Provide both a `cards` gallery view and a `table` view sorted by `created DESC`.
+6. Media shelves split wishlist vs completed views (`Хочу посмотреть` / `Просмотрено` for `Фильмы`; `Хочу прочитать` / `Прочитано` for `Книги`, etc.) plus a full `table` view sorted by `rating DESC`, `created DESC`.
 
-## Windows-Safe Filenames & Collision Handling
+## Windows-Safe Filenames & Shelf Anti-Duplicates
 
-- Strip `<>:"/\|?*` and ASCII control characters.
-- Trim trailing spaces and dots.
-- Guard Windows reserved stems (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) by prefixing `_`.
-- Bound filename stem length cleanly (e.g. 80 Unicode chars).
-- On collision inside a shelf folder, append ` (2)`, ` (3)`, etc.
-
-## Shelf Normalization & Anti-Duplicate Check
-
-Before creating a new shelf:
-- Normalize by lowercasing, trimming, and replacing `ё` with `е`.
-- Match against canonical shelf names AND all aliases (e.g. `кино`, `фильм`, `сериал` → `Фильмы`).
-- Only create a new folder + `.base` file when no existing shelf matches and `allow_create` is true.
+- Strip `<>:"/\|?*` and ASCII control characters, trim trailing spaces/dots, guard reserved Windows names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), bound length to 80 chars, append ` (2)` on collision.
+- Normalize shelf keys by lowercasing, trimming, stripping punctuation, and replacing `ё` with `е`; match aliases before creating any new shelf.

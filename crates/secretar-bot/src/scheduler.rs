@@ -166,13 +166,25 @@ fn format_saved_card_message(card: &SavedCard, used_fallback: bool) -> String {
     } else {
         card.shelf.clone()
     };
-    lines.push(format!("✅ Сохранил: {}", card.title));
+    if card.updated_existing {
+        lines.push(format!("🔄 Обновил: {}", card.title));
+    } else {
+        lines.push(format!("✅ Сохранил: {}", card.title));
+    }
     lines.push(format!("📂 Полка: {shelf_note}"));
+    if !card.status.trim().is_empty() {
+        let icon = secretar_core::vault::markdown::status_emoji(&card.status);
+        lines.push(format!("{icon} Статус: {}", card.status));
+    }
+    if let Some(rating) = card.rating {
+        let r = secretar_core::vault::markdown::format_rating(rating);
+        lines.push(format!("⭐️ Оценка: {r}/10"));
+    }
     if !card.tags.is_empty() {
         let tags = card
             .tags
             .iter()
-            .map(|t| format!("#{t}"))
+            .map(|t| format!("#{}", t.replace('-', "_")))
             .collect::<Vec<_>>()
             .join(" ");
         lines.push(format!("🏷 Теги: {tags}"));

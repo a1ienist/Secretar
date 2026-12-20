@@ -1,5 +1,5 @@
 use crate::config::LlmConfig;
-use crate::domain::{ExtractionBatch, ShelfInfo};
+use crate::domain::{CardIndexEntry, ExtractionBatch, ShelfInfo};
 use crate::error::{CoreError, CoreResult};
 use crate::llm::parser::parse_extraction_batch;
 use crate::llm::prompt::build_system_prompt;
@@ -95,9 +95,10 @@ impl LlmProvider for OllamaProvider {
         &self,
         raw_text: &str,
         shelves: &[ShelfInfo],
+        existing_cards: &[CardIndexEntry],
     ) -> CoreResult<ExtractionBatch> {
         let url = format!("{}/api/chat", self.base_url);
-        let system_prompt = build_system_prompt(shelves);
+        let system_prompt = build_system_prompt(shelves, existing_cards);
         let body = OllamaChatRequest {
             model: &self.model,
             messages: vec![
@@ -127,7 +128,7 @@ impl LlmProvider for OllamaProvider {
         }
 
         let parsed: OllamaChatResponse = resp.json().await?;
-        parse_extraction_batch(&parsed.message.content)
+        parse_extraction_batch(&parsed.message.content, raw_text)
     }
 
     async fn unload(&self) -> CoreResult<()> {

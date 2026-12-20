@@ -10,8 +10,8 @@ pub mod vault;
 
 pub use config::{LlmBackendKind, RuntimeMode, SecretarConfig, SttBackendKind};
 pub use domain::{
-    CardIndexEntry, EnrichedMetadata, ExtractedItem, ExtractionBatch, InputKind, QueueStatus,
-    QueuedItem, SavedCard, ShelfInfo,
+    CardAction, CardIndexEntry, EnrichedMetadata, ExtractedItem, ExtractionBatch, InputKind,
+    QueueStatus, QueuedItem, SavedCard, ShelfInfo,
 };
 pub use error::{CoreError, CoreResult};
 pub use pipeline::{ItemOutcome, SecretarPipeline};
