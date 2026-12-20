@@ -1,0 +1,12 @@
+/target
+/data
+/vault
+/models
+/tools
+secretar.toml
+.env
+*.gguf
+*.bin
+*.wav
+*.ogg
+*.tmp

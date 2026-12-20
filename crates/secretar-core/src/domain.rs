@@ -1,0 +1,138 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// Kind of incoming message saved in the local queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputKind {
+    Text,
+    Voice,
+    Audio,
+    PhotoCaption,
+}
+
+impl InputKind {
+    pub fn is_audio(self) -> bool {
+        matches!(self, Self::Voice | Self::Audio)
+    }
+}
+
+/// Lifecycle state of an item in the persistent queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueStatus {
+    Pending,
+    Done,
+    Failed,
+}
+
+/// One queued user message waiting to be processed by a local AI batch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueuedItem {
+    pub id: String,
+    pub chat_id: i64,
+    pub user_id: u64,
+    pub kind: InputKind,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub media_path: Option<PathBuf>,
+    pub created_at: DateTime<Utc>,
+    pub status: QueueStatus,
+    #[serde(default)]
+    pub attempts: u32,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+/// Definition of a shelf (Obsidian folder + `.base` gallery).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShelfInfo {
+    pub name: String,
+    pub folder: String,
+    pub description: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    pub default_status: String,
+}
+
+/// Structured item extracted from raw user input by an `LlmProvider`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractedItem {
+    pub title: String,
+    pub shelf: String,
+    #[serde(default)]
+    pub create_new_shelf: bool,
+    #[serde(default = "default_item_type")]
+    pub item_type: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub body_markdown: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub author_or_creator: Option<String>,
+    #[serde(default)]
+    pub year: Option<u16>,
+    #[serde(default)]
+    pub is_diary: bool,
+}
+
+fn default_item_type() -> String {
+    "note".to_string()
+}
+
+/// Batch output returned by the LLM (supports splitting multi-topic messages).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractionBatch {
+    #[serde(default)]
+    pub items: Vec<ExtractedItem>,
+}
+
+/// Optional metadata fetched from online sources (gracefully empty when offline).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EnrichedMetadata {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub cover_url: Option<String>,
+    pub author_or_creator: Option<String>,
+    pub year: Option<u16>,
+    pub source_url: Option<String>,
+}
+
+/// Result returned when a card is written to the Obsidian Vault.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedCard {
+    /// Short 8-char hex ID (safe for Telegram 64-byte callback payloads).
+    pub id: String,
+    pub title: String,
+    pub shelf: String,
+    pub file_path: PathBuf,
+    pub cover_rel_path: Option<String>,
+    pub tags: Vec<String>,
+    pub summary: String,
+    pub created_shelf: bool,
+}
+
+/// Compact persistent index record for `/list`, `/find`, move, and delete operations.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CardIndexEntry {
+    pub id: String,
+    pub title: String,
+    pub shelf: String,
+    /// Relative path inside the Vault (using forward slashes for portability).
+    pub rel_path: String,
+    #[serde(default)]
+    pub cover_rel_path: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub summary: String,
+    pub created_at: DateTime<Utc>,
+}

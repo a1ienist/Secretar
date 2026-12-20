@@ -1,0 +1,414 @@
+use crate::scheduler::AppState;
+use secretar_core::{InputKind, RuntimeMode};
+use std::error::Error;
+use std::str::FromStr;
+use teloxide::net::Download;
+use teloxide::payloads::{EditMessageReplyMarkupSetters, SendMessageSetters};
+use teloxide::prelude::*;
+use teloxide::sugar::bot::BotMessagesExt;
+use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, Me};
+use teloxide::utils::command::BotCommands;
+use tokio::fs::File;
+use tracing::{info, warn};
+use uuid::Uuid;
+
+type HandlerResult = Result<(), Box<dyn Error + Send + Sync>>;
+
+#[derive(BotCommands, Clone)]
+#[command(rename_rule = "lowercase", description = "Команды Secretar:")]
+pub enum Command {
+    #[command(description = "начать работу")]
+    Start,
+    #[command(description = "показать список команд")]
+    Help,
+    #[command(description = "статус очереди, режима и простоя ПК")]
+    Status,
+    #[command(description = "обработать очередь прямо сейчас")]
+    Process,
+    #[command(description = "режим обработки: idle | instant | manual")]
+    Mode(String),
+    #[command(description = "список полок и количество карточек")]
+    Shelves,
+    #[command(description = "последние карточки (опционально: название полки)")]
+    List(String),
+    #[command(description = "поиск по заголовкам, тегам и тексту")]
+    Find(String),
+}
+
+pub fn build_handler(
+) -> teloxide::dispatching::UpdateHandler<Box<dyn Error + Send + Sync + 'static>> {
+    dptree::entry()
+        .branch(Update::filter_message().endpoint(message_handler))
+        .branch(Update::filter_callback_query().endpoint(callback_handler))
+}
+
+pub fn card_actions_keyboard(card_id: &str) -> InlineKeyboardMarkup {
+    InlineKeyboardMarkup::new(vec![vec![
+        InlineKeyboardButton::callback("📂 Сменить полку", format!("mv:{card_id}")),
+        InlineKeyboardButton::callback("🗑 Удалить", format!("del:{card_id}")),
+    ]])
+}
+
+async fn message_handler(bot: Bot, msg: Message, me: Me, state: AppState) -> HandlerResult {
+    let user_id = match msg.from.as_ref() {
+        Some(user) => user.id.0,
+        None => return Ok(()),
+    };
+    if !state.is_user_allowed(user_id) {
+        warn!(user_id, "blocked unauthorized Telegram message");
+        return Ok(());
+    }
+
+    // 1. Typed commands.
+    if let Some(text) = msg.text() {
+        if let Ok(cmd) = BotCommands::parse(text, me.username()) {
+            return handle_command(bot, msg, cmd, state).await;
+        }
+    }
+
+    // 2. Voice or audio messages.
+    if let Some(voice) = msg.voice() {
+        let path = download_telegram_media(&bot, &voice.file.id, "ogg", &state).await?;
+        let item = state
+            .queue
+            .enqueue(
+                msg.chat.id.0,
+                user_id,
+                InputKind::Voice,
+                msg.caption().map(str::to_string),
+                Some(path),
+            )
+            .await?;
+        let mode = state.current_mode().await;
+        let reply = format!(
+            "🎙 Голосовое в очереди (ID {}, режим: {mode}).{}",
+            item.id,
+            idle_hint(mode)
+        );
+        bot.send_message(msg.chat.id, reply).await?;
+        if mode == RuntimeMode::Instant {
+            state.notify_new_item();
+        }
+        return Ok(());
+    }
+
+    if let Some(audio) = msg.audio() {
+        let ext = audio
+            .file_name
+            .as_deref()
+            .and_then(|n| n.rsplit('.').next())
+            .filter(|e| !e.is_empty() && e.len() <= 5)
+            .unwrap_or("mp3");
+        let path = download_telegram_media(&bot, &audio.file.id, ext, &state).await?;
+        let item = state
+            .queue
+            .enqueue(
+                msg.chat.id.0,
+                user_id,
+                InputKind::Audio,
+                msg.caption().map(str::to_string),
+                Some(path),
+            )
+            .await?;
+        let mode = state.current_mode().await;
+        bot.send_message(
+            msg.chat.id,
+            format!(
+                "🎧 Аудио в очереди (ID {}, режим: {mode}).{}",
+                item.id,
+                idle_hint(mode)
+            ),
+        )
+        .await?;
+        if mode == RuntimeMode::Instant {
+            state.notify_new_item();
+        }
+        return Ok(());
+    }
+
+    // 3. Plain text / links / photo captions.
+    let (kind, body) = if let Some(text) = msg.text() {
+        (InputKind::Text, text.to_string())
+    } else if msg.photo().is_some() {
+        match msg.caption() {
+            Some(caption) if !caption.trim().is_empty() => {
+                (InputKind::PhotoCaption, caption.to_string())
+            }
+            _ => {
+                bot.send_message(
+                    msg.chat.id,
+                    "Добавь подпись к фото, чтобы я понял, на какую полку его сохранить.",
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+    } else {
+        bot.send_message(
+            msg.chat.id,
+            "Пока я понимаю текст, ссылки, голосовые, аудио и фото с подписью.",
+        )
+        .await?;
+        return Ok(());
+    };
+
+    let item = state
+        .queue
+        .enqueue(msg.chat.id.0, user_id, kind, Some(body), None)
+        .await?;
+    let mode = state.current_mode().await;
+    bot.send_message(
+        msg.chat.id,
+        format!(
+            "📥 Принял в очередь (ID {}, режим: {mode}).{}",
+            item.id,
+            idle_hint(mode)
+        ),
+    )
+    .await?;
+    if mode == RuntimeMode::Instant {
+        state.notify_new_item();
+    }
+    Ok(())
+}
+
+async fn handle_command(bot: Bot, msg: Message, cmd: Command, state: AppState) -> HandlerResult {
+    match cmd {
+        Command::Start => {
+            let text = format!(
+                "Привет! Я Secretar — локальный секретарь для твоего Obsidian Vault.\n\n\
+Отправляй голосовые, текст или ссылки: я сложу их в очередь и разберу локальной моделью, \
+не занимая видеокарту, когда ты за ПК.\n\n{}",
+                Command::descriptions()
+            );
+            bot.send_message(msg.chat.id, text).await?;
+        }
+        Command::Help => {
+            bot.send_message(msg.chat.id, Command::descriptions().to_string())
+                .await?;
+        }
+        Command::Status => {
+            let pending = state.queue.pending_count().await.unwrap_or(0);
+            let mode = state.current_mode().await;
+            let busy = state
+                .processing
+                .load(std::sync::atomic::Ordering::SeqCst);
+            let idle_secs = state.idle_detector.idle_duration().as_secs();
+            let blocker = state
+                .idle_detector
+                .blocking_process_running(&state.config.scheduler.excluded_processes);
+            let blocker_text = blocker.as_deref().unwrap_or("нет");
+            let text = format!(
+                "📊 Статус Secretar\n\
+• Режим: {mode}\n\
+• В очереди: {pending}\n\
+• Сейчас обрабатывает: {}\n\
+• Простой ПК: {} мин {} сек (порог: {} мин)\n\
+• Блокирующий процесс: {blocker_text}\n\
+• LLM: {} ({})\n\
+• STT: {}",
+                if busy { "да" } else { "нет" },
+                idle_secs / 60,
+                idle_secs % 60,
+                state.config.scheduler.idle_minutes,
+                state.pipeline.llm_name(),
+                state.config.llm.model,
+                state.pipeline.stt_name(),
+            );
+            bot.send_message(msg.chat.id, text).await?;
+        }
+        Command::Process => {
+            let pending = state.queue.pending_count().await.unwrap_or(0);
+            if pending == 0 {
+                bot.send_message(msg.chat.id, "Очередь пуста — обрабатывать нечего.")
+                    .await?;
+            } else {
+                state.request_manual_process();
+                bot.send_message(
+                    msg.chat.id,
+                    format!("⚙️ Запускаю обработку очереди ({pending} шт.). После завершения выгружу VRAM."),
+                )
+                .await?;
+            }
+        }
+        Command::Mode(raw_mode) => {
+            let trimmed = raw_mode.trim();
+            if trimmed.is_empty() {
+                let current = state.current_mode().await;
+                bot.send_message(
+                    msg.chat.id,
+                    format!("Текущий режим: {current}\nДоступны: /mode idle, /mode instant, /mode manual"),
+                )
+                .await?;
+            } else {
+                match RuntimeMode::from_str(trimmed) {
+                    Ok(new_mode) => {
+                        state.set_mode(new_mode).await;
+                        info!(mode = %new_mode, "switched runtime mode via Telegram");
+                        bot.send_message(msg.chat.id, format!("Режим переключён на: {new_mode}"))
+                            .await?;
+                    }
+                    Err(_) => {
+                        bot.send_message(
+                            msg.chat.id,
+                            "Неизвестный режим. Используй: /mode idle, /mode instant или /mode manual",
+                        )
+                        .await?;
+                    }
+                }
+            }
+        }
+        Command::Shelves => {
+            let shelves = state.vault.list_shelves().await?;
+            let counts = state.vault.shelf_counts().await?;
+            let mut lines = vec!["📚 Полки:".to_string()];
+            for s in shelves {
+                let n = counts.get(&s.name).copied().unwrap_or(0);
+                lines.push(format!("• {} — {} шт.", s.name, n));
+            }
+            bot.send_message(msg.chat.id, lines.join("\n")).await?;
+        }
+        Command::List(arg) => {
+            let filter = if arg.trim().is_empty() {
+                None
+            } else {
+                Some(arg.trim())
+            };
+            let cards = state.vault.list_cards(filter, 10).await?;
+            if cards.is_empty() {
+                bot.send_message(msg.chat.id, "Пока ничего не найдено.").await?;
+            } else {
+                let mut lines = vec!["🗂 Последние карточки:".to_string()];
+                for c in cards {
+                    lines.push(format!(
+                        "• [{}] {} ({})",
+                        c.shelf,
+                        c.title,
+                        c.created_at.format("%Y-%m-%d")
+                    ));
+                }
+                bot.send_message(msg.chat.id, lines.join("\n")).await?;
+            }
+        }
+        Command::Find(query) => {
+            if query.trim().is_empty() {
+                bot.send_message(msg.chat.id, "Использование: /find <слово или тег>")
+                    .await?;
+            } else {
+                let cards = state.vault.search_cards(query.trim(), 10).await?;
+                if cards.is_empty() {
+                    bot.send_message(msg.chat.id, "По этому запросу ничего не найдено.")
+                        .await?;
+                } else {
+                    let mut lines = vec![format!("🔎 Результаты по «{}»:", query.trim())];
+                    for c in cards {
+                        lines.push(format!("• [{}] {}", c.shelf, c.title));
+                    }
+                    bot.send_message(msg.chat.id, lines.join("\n")).await?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> HandlerResult {
+    let user_id = q.from.id.0;
+    if !state.is_user_allowed(user_id) {
+        warn!(user_id, "blocked unauthorized Telegram callback");
+        return Ok(());
+    }
+
+    bot.answer_callback_query(q.id.clone()).await?;
+    let Some(data) = q.data.as_deref() else {
+        return Ok(());
+    };
+    let Some(message) = q.regular_message() else {
+        return Ok(());
+    };
+
+    if let Some(card_id) = data.strip_prefix("mv:") {
+        let shelves = state.vault.list_shelves().await?;
+        let mut rows: Vec<Vec<InlineKeyboardButton>> = Vec::new();
+        for chunk in shelves.iter().enumerate().collect::<Vec<_>>().chunks(2) {
+            let row = chunk
+                .iter()
+                .map(|(idx, shelf)| {
+                    InlineKeyboardButton::callback(
+                        shelf.name.clone(),
+                        format!("mvs:{card_id}:{idx}"),
+                    )
+                })
+                .collect();
+            rows.push(row);
+        }
+        rows.push(vec![InlineKeyboardButton::callback(
+            "↩️ Отмена",
+            format!("cancel:{card_id}"),
+        )]);
+        bot.edit_message_reply_markup(message.chat.id, message.id)
+            .reply_markup(InlineKeyboardMarkup::new(rows))
+            .await?;
+    } else if let Some(rest) = data.strip_prefix("mvs:") {
+        let mut parts = rest.splitn(2, ':');
+        let (Some(card_id), Some(idx_str)) = (parts.next(), parts.next()) else {
+            return Ok(());
+        };
+        let Ok(idx) = idx_str.parse::<usize>() else {
+            return Ok(());
+        };
+        let shelves = state.vault.list_shelves().await?;
+        let Some(target) = shelves.get(idx) else {
+            return Ok(());
+        };
+        match state.vault.move_card(card_id, &target.name).await {
+            Ok(moved) => {
+                let text = format!("📂 Перенёс «{}» в полку «{}».", moved.title, moved.shelf);
+                bot.edit_text(message, text).await?;
+            }
+            Err(err) => {
+                bot.edit_text(message, format!("⚠️ Не удалось перенести: {err}"))
+                    .await?;
+            }
+        }
+    } else if let Some(card_id) = data.strip_prefix("del:") {
+        match state.vault.delete_card(card_id).await {
+            Ok(removed) => {
+                bot.edit_text(message, format!("🗑 Удалена карточка: {}", removed.title))
+                    .await?;
+            }
+            Err(err) => {
+                bot.edit_text(message, format!("⚠️ Не удалось удалить: {err}"))
+                    .await?;
+            }
+        }
+    } else if let Some(card_id) = data.strip_prefix("cancel:") {
+        bot.edit_message_reply_markup(message.chat.id, message.id)
+            .reply_markup(card_actions_keyboard(card_id))
+            .await?;
+    }
+
+    Ok(())
+}
+
+async fn download_telegram_media(
+    bot: &Bot,
+    file_id: &teloxide::types::FileId,
+    ext: &str,
+    state: &AppState,
+) -> Result<std::path::PathBuf, Box<dyn Error + Send + Sync>> {
+    let file = bot.get_file(file_id.clone()).await?;
+    let filename = format!("{}.{}", Uuid::new_v4().simple(), ext);
+    let dest_path = state.queue.media_dir().join(filename);
+    let mut dst = File::create(&dest_path).await?;
+    bot.download_file(&file.path, &mut dst).await?;
+    Ok(dest_path)
+}
+
+fn idle_hint(mode: RuntimeMode) -> &'static str {
+    match mode {
+        RuntimeMode::Idle => " Разберу, когда отойдёшь от ПК (или нажми /process).",
+        RuntimeMode::Instant => " Запускаю обработку.",
+        RuntimeMode::Manual => " Нажми /process, когда будешь готов.",
+    }
+}
