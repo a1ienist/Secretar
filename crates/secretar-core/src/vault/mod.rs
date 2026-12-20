@@ -2,6 +2,7 @@ pub mod bases;
 pub mod index;
 pub mod links;
 pub mod markdown;
+pub mod reader_plugin;
 pub mod search;
 pub mod theme;
 
@@ -114,6 +115,7 @@ impl VaultManager {
         std::fs::create_dir_all(&self.vault_path)?;
         std::fs::create_dir_all(&self.assets_dir)?;
         std::fs::create_dir_all(&self.files_dir)?;
+        std::fs::create_dir_all(self.vault_path.join("Inbox"))?;
 
         let shelves = self.load_shelves_unlocked()?;
         self.save_shelves_unlocked(&shelves)?;
@@ -123,6 +125,7 @@ impl VaultManager {
         }
 
         theme::ensure_themes_and_appearance(&self.vault_path)?;
+        reader_plugin::ensure_reader_plugin(&self.vault_path)?;
 
         let home_path = self.vault_path.join("Главная.md");
         let should_write_home = if !home_path.exists() {
@@ -1648,6 +1651,12 @@ mod tests {
             .join(".obsidian/themes/Secretar Midnight Glass/theme.css")
             .exists());
         assert!(vault_dir.join(".obsidian/appearance.json").exists());
+        assert!(vault_dir.join(".obsidian/app.json").exists());
+        assert!(vault_dir
+            .join(".obsidian/plugins/secretar-reader/main.js")
+            .exists());
+        assert!(vault_dir.join(".obsidian/community-plugins.json").exists());
+        assert!(vault_dir.join("Inbox").is_dir());
 
         // Create movie card via alias "Кино".
         let item = ExtractedItem {

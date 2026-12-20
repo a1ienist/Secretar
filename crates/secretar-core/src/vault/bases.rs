@@ -1,7 +1,7 @@
 use crate::domain::ShelfInfo;
 
 pub const BASE_VERSION_MARKER: &str = "# secretar-base-v2";
-pub const HOME_VERSION_MARKER: &str = "<!-- secretar-home-v2 -->";
+pub const HOME_VERSION_MARKER: &str = "secretar_home: 3";
 
 /// Generate a valid Obsidian Bases (`.base`) YAML file with a poster showcase gallery (`🎬 Витрина`),
 /// glass status pills (`✅ Просмотрено` / `📌 Не просмотрено`), and bilingual status filters.
@@ -405,11 +405,11 @@ fn shelf_icon(name: &str) -> &'static str {
     }
 }
 
-/// Generate the glass-styled `Главная.md` dashboard hub with clickable shelf tiles
-/// and embedded "What to watch" / "What to read" poster showcases.
+/// Generate the glass-styled `Главная.md` dashboard hub with clickable shelf tiles,
+/// import button, and embedded "What to watch" / "What to read" poster showcases.
 pub fn render_home_markdown(shelves: &[ShelfInfo]) -> String {
     let mut out = format!(
-        "---\ntitle: \"Главная\"\ncssclasses:\n  - secretar-dashboard\ntags:\n  - secretar\n  - dashboard\n---\n{HOME_VERSION_MARKER}\n\n# Secretar — Мои полки\n\n> [!shelves]\n"
+        "---\ntitle: \"Главная\"\n{HOME_VERSION_MARKER}\ncssclasses:\n  - secretar-dashboard\ntags:\n  - secretar\n  - dashboard\n---\n\n# Secretar — Мои полки\n\n> [!shelves]\n"
     );
 
     for shelf in shelves {
@@ -422,7 +422,7 @@ pub fn render_home_markdown(shelves: &[ShelfInfo]) -> String {
         ));
     }
 
-    out.push('\n');
+    out.push_str("\n[📥 Закинуть книгу или текстовый файл](#secretar-import)\n\n");
 
     if let Some(movies) = shelves.iter().find(|s| {
         let l = s.name.to_lowercase();
@@ -447,7 +447,11 @@ pub fn render_home_markdown(shelves: &[ShelfInfo]) -> String {
     }
 
     out.push_str(
-        "> [!tip]- Темы оформления и подсказки\n\
+        "> [!tip]- Темы оформления и встроенная читалка\n\
+> **Встроенная читалка Secretar Reader** открывает `.epub`, `.fb2`, `.txt`, `.docx` и `.pdf` прямо внутри Obsidian (оглавление, закладка главы/скролла, шрифт, поиск и редактирование `.txt`).\n\
+> - Чтобы включить её один раз: **Настройки → Сторонние плагины → Включить** (плагин **Secretar Reader** уже установлен и активирован).\n\
+> - Добавить книгу можно кнопкой выше, через иконку книги на левой панели или просто перетащив файл в папку `vault/Inbox/`.\n\
+>\n\
 > Переключай стеклянные темы в **Настройки → Оформление → Темы**:\n\
 > - **Secretar Midnight Glass** — тёмное графитово-синее стекло (Apple TV+)\n\
 > - **Secretar Aurora Emerald** — северное сияние и изумрудное стекло\n\
@@ -501,6 +505,8 @@ mod tests {
         let md = render_home_markdown(&default_shelves());
         assert!(md.contains("secretar-dashboard"));
         assert!(md.contains(HOME_VERSION_MARKER));
+        assert!(!md.contains("<!--"));
+        assert!(md.contains("#secretar-import"));
         assert!(md.contains("> [!shelves]"));
         assert!(md.contains("![[Фильмы/Фильмы.base#📌 Хочу посмотреть]]"));
         assert!(md.contains("Secretar Midnight Glass"));

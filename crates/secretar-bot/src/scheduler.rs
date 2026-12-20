@@ -76,6 +76,8 @@ pub fn spawn_scheduler(state: AppState) -> tokio::task::JoinHandle<()> {
                 _ = state.notify.notified() => {}
             }
 
+            ingest_vault_inbox(&state).await;
+
             let pending = match state.queue.pending_count().await {
                 Ok(n) => n,
                 Err(err) => {
@@ -357,4 +359,91 @@ pub fn format_saved_card_message(card: &SavedCard, used_fallback: bool, lang: Ap
     }
 
     lines.join("\n")
+}
+
+/// Watch `<vault_path>/Inbox/` for locally dropped books/documents and queue them automatically.
+async fn ingest_vault_inbox(state: &AppState) {
+    let inbox_dir = state.vault.vault_path().join("Inbox");
+    let Ok(read_dir) = std::fs::read_dir(&inbox_dir) else {
+        return;
+    };
+    let Some(&owner_id) = state.config.telegram.allowed_user_ids.first() else {
+        return;
+    };
+    let max_bytes = state.config.vault.max_file_size_mb.max(1) * 1024 * 1024;
+    let now = std::time::SystemTime::now();
+
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
+            continue;
+        }
+        let Some(orig_name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        let lower = orig_name.to_lowercase();
+        if orig_name.starts_with('.')
+            || lower.ends_with(".tmp")
+            || lower.ends_with(".part")
+            || lower.ends_with(".crdownload")
+        {
+            continue;
+        }
+        // Wait until the file copy has settled (>= 2 seconds since last write).
+        if let Ok(modified) = meta.modified() {
+            if let Ok(age) = now.duration_since(modified) {
+                if age < Duration::from_secs(2) {
+                    continue;
+                }
+            }
+        }
+
+        let ext = if lower.ends_with(".fb2.zip") {
+            "fb2.zip"
+        } else {
+            orig_name
+                .rsplit('.')
+                .next()
+                .filter(|e| !e.is_empty() && e.len() <= 8 && orig_name.contains('.'))
+                .unwrap_or("bin")
+        };
+        let dest = state
+            .queue
+            .media_dir()
+            .join(format!("{}.{ext}", uuid::Uuid::new_v4().simple()));
+
+        if let Err(err) = std::fs::copy(&path, &dest) {
+            warn!(file = %orig_name, error = %err, "failed to copy file from vault Inbox");
+            continue;
+        }
+        if let Err(err) = std::fs::remove_file(&path) {
+            warn!(file = %orig_name, error = %err, "failed to remove processed file from vault Inbox");
+        }
+
+        match state
+            .queue
+            .enqueue_with_filename(
+                owner_id as i64,
+                owner_id,
+                secretar_core::InputKind::Document,
+                None,
+                Some(dest),
+                Some(orig_name.clone()),
+            )
+            .await
+        {
+            Ok(queued) => {
+                info!(id = %queued.id, file = %orig_name, "queued document dropped into vault/Inbox");
+                if state.current_mode().await == RuntimeMode::Instant {
+                    state.notify_new_item();
+                }
+            }
+            Err(err) => {
+                warn!(file = %orig_name, error = %err, "failed to enqueue vault/Inbox document");
+            }
+        }
+    }
 }

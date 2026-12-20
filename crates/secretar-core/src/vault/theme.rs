@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 pub const DEFAULT_THEME_NAME: &str = "Secretar Midnight Glass";
-pub const THEME_VERSION_MARKER: &str = "/* secretar-glass-theme-v1 */";
+pub const THEME_VERSION_MARKER: &str = "/* secretar-glass-theme-v2 */";
 
 /// Design tokens for one built-in Secretar Liquid Glass theme for Obsidian.
 #[derive(Debug, Clone)]
@@ -275,7 +275,7 @@ pub fn render_theme_css(theme: &ObsidianThemeDef) -> String {
     };
 
     format!(
-        r#"{THEME_VERSION_MARKER}
+        r##"{THEME_VERSION_MARKER}
 /* Theme: {name} */
 /* {description} */
 
@@ -350,9 +350,10 @@ body.theme-light {{
   --bases-cards-cover-background: var(--sg-poster-placeholder);
   --bases-cards-border-width: 1px;
   --bases-cards-shadow: var(--sg-card-shadow);
-  --bases-cards-line-height: 22px;
+  --bases-cards-line-height: 30px;
   --bases-table-header-background: var(--sg-glass-elevated);
   --bases-table-row-border-width: 1px;
+  --metadata-label-width: 11em;
 }}
 
 /* =========================================================
@@ -447,7 +448,7 @@ body.theme-light {{
    Obsidian Bases — Poster Gallery (Apple TV+ Glass Cards)
    ========================================================= */
 .bases-view {{
-  padding: 6px 8px 24px;
+  padding: 12px 18px 28px;
 }}
 
 .bases-header,
@@ -457,8 +458,8 @@ body.theme-light {{
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   border: 1px solid var(--sg-glass-border);
   border-radius: 14px;
-  padding: 6px 10px;
-  margin-bottom: 12px;
+  padding: 8px 14px;
+  margin: 0 0 14px 0;
 }}
 
 .bases-cards-group {{
@@ -488,8 +489,17 @@ body.theme-light {{
 .bases-cards-cover {{
   background: var(--sg-poster-placeholder);
   overflow: hidden;
+  position: relative;
   transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
   border-bottom: 1px solid var(--sg-glass-border);
+}}
+
+.bases-cards-cover::after {{
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.08) 0%, transparent 42%, rgba(0, 0, 0, 0.14) 100%);
+  pointer-events: none;
 }}
 
 .bases-cards-cover img {{
@@ -507,22 +517,34 @@ body.theme-light {{
   display: none !important;
 }}
 
+.bases-cards-property,
+.bases-cards-property > *,
+.bases-rendered-value {{
+  overflow: visible !important;
+  height: auto !important;
+  line-height: normal !important;
+}}
+
 .bases-cards-property {{
   padding: 2px 12px !important;
   border: none !important;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
 }}
 
 .bases-cards-property.mod-title {{
-  padding: 10px 12px 4px !important;
+  padding: 10px 12px 5px !important;
   font-size: 0.96rem !important;
   font-weight: 650 !important;
   letter-spacing: -0.01em;
-  line-height: 1.3 !important;
+  line-height: 1.32 !important;
   color: {text_primary} !important;
+  min-height: 28px;
 }}
 
 .bases-cards-item .bases-cards-property:last-child {{
-  padding-bottom: 12px !important;
+  padding-bottom: 14px !important;
 }}
 
 /* Status & Meta Glass Pills rendered via Bases html() formulas */
@@ -530,13 +552,14 @@ body.theme-light {{
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.25;
   letter-spacing: 0.01em;
   border: 1px solid transparent;
+  box-sizing: border-box;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   white-space: nowrap;
@@ -565,7 +588,8 @@ body.theme-light {{
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 2px;
+  padding: 2px 0;
+  line-height: 1.25;
 }}
 
 .sg-year {{
@@ -656,6 +680,17 @@ a.tag:hover {{
   border-color: var(--sg-glass-border-hover);
 }}
 
+/* Glass Properties panel styling (when user enables Properties view) */
+.metadata-container {{
+  background: var(--sg-glass-card);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid var(--sg-glass-border);
+  border-radius: 14px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+}}
+
 /* =========================================================
    Glass Dashboard Hub (Главная.md)
    ========================================================= */
@@ -663,18 +698,59 @@ a.tag:hover {{
   --file-line-width: 1200px;
 }}
 
+.secretar-dashboard .metadata-container,
+.secretar-dashboard .inline-title {{
+  display: none !important;
+}}
+
 .secretar-dashboard h1 {{
   font-size: 2.1rem;
   font-weight: 750;
   letter-spacing: -0.025em;
+  margin-top: 0.35em;
   margin-bottom: 0.45em;
 }}
 
 .secretar-dashboard h2 {{
-  margin-top: 1.6em;
+  margin-top: 1.55em;
   margin-bottom: 0.45em;
   font-weight: 680;
   letter-spacing: -0.015em;
+}}
+
+.sg-dashboard-actions {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 18px;
+}}
+
+a.sg-import-btn,
+.secretar-dashboard a[href="#secretar-import"] {{
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba({accent_rgb}, 0.16);
+  color: {text_primary} !important;
+  border: 1px solid rgba({accent_rgb}, 0.42);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  font-weight: 620;
+  font-size: 0.92rem;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: transform 180ms ease, background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}}
+
+a.sg-import-btn:hover,
+.secretar-dashboard a[href="#secretar-import"]:hover {{
+  transform: translateY(-2px);
+  background: rgba({accent_rgb}, 0.26);
+  border-color: var(--sg-glass-border-hover);
+  box-shadow: 0 12px 28px rgba({accent_rgb}, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }}
 
 .secretar-dashboard .callout[data-callout="shelves"] {{
@@ -742,8 +818,25 @@ a.tag:hover {{
   border: none !important;
   padding: 0 !important;
   margin-top: 8px;
+  position: relative;
 }}
-"#,
+
+.secretar-dashboard .internal-embed > .edit-block-button {{
+  top: -34px !important;
+  right: 4px !important;
+  opacity: 0.4;
+  background: transparent;
+  transition: opacity 150ms ease;
+}}
+
+.secretar-dashboard .internal-embed > .edit-block-button:hover {{
+  opacity: 1;
+}}
+
+.secretar-dashboard .internal-embed .bases-view {{
+  padding: 4px 0 18px !important;
+}}
+"##,
         name = theme.name,
         description = theme.description,
         color_scheme = color_scheme,
@@ -860,6 +953,29 @@ pub fn ensure_themes_and_appearance(vault_path: &Path) -> CoreResult<()> {
         std::fs::rename(&tmp, &appearance_path)?;
     }
 
+    // Hide giant raw Properties table at the top of notes by default so posters & Glass Infoboxes
+    // appear immediately at the top of the screen (user can toggle back anytime in Settings -> Editor).
+    let app_path = obsidian_dir.join("app.json");
+    let mut app_obj: Map<String, Value> = if app_path.exists() {
+        std::fs::read_to_string(&app_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|val| val.as_object().cloned())
+            .unwrap_or_default()
+    } else {
+        Map::new()
+    };
+    if !app_obj.contains_key("propertiesInDocument") {
+        app_obj.insert(
+            "propertiesInDocument".to_string(),
+            Value::String("hidden".to_string()),
+        );
+        let json = serde_json::to_string_pretty(&Value::Object(app_obj))?;
+        let tmp = app_path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, &app_path)?;
+    }
+
     Ok(())
 }
 
@@ -916,6 +1032,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(app2["cssTheme"].as_str(), Some("Secretar Aurora Emerald"));
+
+        // app.json defaults propertiesInDocument to "hidden" and never overwrites user choice.
+        let app_cfg: Value =
+            serde_json::from_str(&std::fs::read_to_string(obsidian.join("app.json")).unwrap())
+                .unwrap();
+        assert_eq!(app_cfg["propertiesInDocument"].as_str(), Some("hidden"));
+
+        std::fs::write(
+            obsidian.join("app.json"),
+            r#"{"propertiesInDocument": "visible"}"#,
+        )
+        .unwrap();
+        ensure_themes_and_appearance(&root).expect("re-run init app.json");
+        let app_cfg2: Value =
+            serde_json::from_str(&std::fs::read_to_string(obsidian.join("app.json")).unwrap())
+                .unwrap();
+        assert_eq!(app_cfg2["propertiesInDocument"].as_str(), Some("visible"));
 
         let _ = std::fs::remove_dir_all(&root);
     }
