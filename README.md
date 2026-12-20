@@ -18,6 +18,7 @@
   - Offline or network failure? Errors are logged as warnings and cards still save cleanly from local LLM data.
 - **Wikipedia-style Obsidian cards & `.base` shelves:** Each record gets a clean frontmatter schema, local cover in `assets/`, infobox callout (`> [!info] Card`), separated description vs personal notes, and collapsed original transcripts. Media shelves automatically split wishlist vs completed galleries (`cards`) plus sortable `table` views.
 - **Multi-topic voice splitting:** One voice note mentioning both a movie and a diary thought splits into separate cards automatically.
+- **Document & photo ingestion (up to 20 MB):** Forward `.epub`, `.fb2`, `.fb2.zip`, `.pdf`, `.docx`, `.txt`, `.md`, `.html`, or photos — Secretar extracts metadata, embedded book covers, and opening text, stores the attachment in `files/`, links it inside the Infobox, summarizes documents and forwarded long posts into structured Obsidian articles, and merges files with matching existing cards without duplicates.
 - **Swappable AI backends:** Pipeline logic depends only on traits (`LlmProvider`, `Transcriber`, `Enricher`, `IdleDetector`), currently supporting **Ollama**, **OpenAI-compatible / managed `llama-server` (Vulkan)**, and one-shot **`whisper-cli`**.
 - **Strict security:** Every incoming Telegram `Message` and `CallbackQuery` is checked against `allowed_user_ids`. Config secrets, Vault data, queue files, and models are gitignored.
 

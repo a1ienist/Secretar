@@ -163,6 +163,9 @@ pub struct VaultConfig {
     pub data_dir: PathBuf,
     #[serde(default = "default_true")]
     pub allow_auto_create_shelves: bool,
+    /// Maximum incoming Telegram document size (MB) to download and parse (Bot API max is 20 MB).
+    #[serde(default = "default_max_file_size_mb")]
+    pub max_file_size_mb: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -395,6 +398,10 @@ pub fn default_shelves() -> Vec<ShelfInfo> {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_max_file_size_mb() -> u64 {
+    20
 }
 
 fn default_max_attempts() -> u32 {

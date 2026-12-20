@@ -150,33 +150,102 @@ async fn message_handler(bot: Bot, msg: Message, me: Me, state: AppState) -> Han
         return Ok(());
     }
 
-    let (kind, body) = if let Some(text) = msg.text() {
-        (InputKind::Text, text.to_string())
-    } else if msg.photo().is_some() {
-        match msg.caption() {
-            Some(caption) if !caption.trim().is_empty() => {
-                (InputKind::PhotoCaption, caption.to_string())
-            }
-            _ => {
-                let prompt = match lang {
-                    AppLanguage::Ru => {
-                        "Добавь подпись к фото, чтобы я понял, на какую полку его сохранить."
-                    }
-                    AppLanguage::En => {
-                        "Add a caption to the photo so I know which shelf to save it to."
-                    }
-                };
-                bot.send_message(msg.chat.id, prompt).await?;
-                return Ok(());
-            }
+    if let Some(doc) = msg.document() {
+        let max_mb = state.config.vault.max_file_size_mb.max(1);
+        let max_bytes = max_mb * 1024 * 1024;
+        let file_size = u64::from(doc.file.size);
+        let display_name = doc
+            .file_name
+            .as_deref()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or("document");
+
+        if file_size > max_bytes {
+            let size_mb = file_size as f64 / (1024.0 * 1024.0);
+            let reply = match lang {
+                AppLanguage::Ru => format!(
+                    "⚠️ Файл «{display_name}» слишком большой ({size_mb:.1} МБ). Лимит: {max_mb} МБ (можно изменить `max_file_size_mb` в конфиге)."
+                ),
+                AppLanguage::En => format!(
+                    "⚠️ File \"{display_name}\" is too large ({size_mb:.1} MB). Limit: {max_mb} MB (adjust `max_file_size_mb` in config)."
+                ),
+            };
+            bot.send_message(msg.chat.id, reply).await?;
+            return Ok(());
         }
+
+        let ext = file_extension(display_name);
+        let path = download_telegram_media(&bot, &doc.file.id, &ext, &state).await?;
+        let item = state
+            .queue
+            .enqueue_with_filename(
+                msg.chat.id.0,
+                user_id,
+                InputKind::Document,
+                msg.caption().map(str::to_string),
+                Some(path),
+                Some(display_name.to_string()),
+            )
+            .await?;
+        let mode = state.current_mode().await;
+        let size_mb = file_size as f64 / (1024.0 * 1024.0);
+        let reply = match lang {
+            AppLanguage::Ru => format!(
+                "📎 Файл «{display_name}» ({size_mb:.1} МБ) в очереди (ID {}, режим: {mode}).{}",
+                item.id,
+                idle_hint(mode, lang)
+            ),
+            AppLanguage::En => format!(
+                "📎 File \"{display_name}\" ({size_mb:.1} MB) queued (ID {}, mode: {mode}).{}",
+                item.id,
+                idle_hint(mode, lang)
+            ),
+        };
+        bot.send_message(msg.chat.id, reply).await?;
+        if mode == RuntimeMode::Instant {
+            state.notify_new_item();
+        }
+        return Ok(());
+    }
+
+    let (kind, body, media_path) = if let Some(text) = msg.text() {
+        (InputKind::Text, Some(text.to_string()), None)
+    } else if let Some(photos) = msg.photo() {
+        let downloaded = if let Some(best) = photos.last() {
+            match download_telegram_media(&bot, &best.file.id, "jpg", &state).await {
+                Ok(p) => Some(p),
+                Err(err) => {
+                    warn!(error = %err, "failed to download Telegram photo; continuing with caption");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let caption = msg
+            .caption()
+            .map(str::to_string)
+            .filter(|c| !c.trim().is_empty());
+        if caption.is_none() && downloaded.is_none() {
+            let prompt = match lang {
+                AppLanguage::Ru => {
+                    "Добавь подпись к фото, чтобы я понял, на какую полку его сохранить."
+                }
+                AppLanguage::En => {
+                    "Add a caption to the photo so I know which shelf to save it to."
+                }
+            };
+            bot.send_message(msg.chat.id, prompt).await?;
+            return Ok(());
+        }
+        (InputKind::PhotoCaption, caption, downloaded)
     } else {
         let reply = match lang {
             AppLanguage::Ru => {
-                "Пока я понимаю текст, ссылки, голосовые, аудио и фото с подписью."
+                "Пока я понимаю текст, ссылки, голосовые, аудио, фото и файлы (.epub, .fb2, .pdf, .docx, .txt, .md, .html)."
             }
             AppLanguage::En => {
-                "I currently support text, links, voice notes, audio, and captioned photos."
+                "I currently support text, links, voice notes, audio, photos, and documents (.epub, .fb2, .pdf, .docx, .txt, .md, .html)."
             }
         };
         bot.send_message(msg.chat.id, reply).await?;
@@ -185,7 +254,7 @@ async fn message_handler(bot: Bot, msg: Message, me: Me, state: AppState) -> Han
 
     let item = state
         .queue
-        .enqueue(msg.chat.id.0, user_id, kind, Some(body), None)
+        .enqueue(msg.chat.id.0, user_id, kind, body, media_path)
         .await?;
     let mode = state.current_mode().await;
     let reply = match lang {
@@ -579,6 +648,18 @@ async fn download_telegram_media(
     let mut dst = File::create(&dest_path).await?;
     bot.download_file(&file.path, &mut dst).await?;
     Ok(dest_path)
+}
+
+fn file_extension(name: &str) -> String {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".fb2.zip") {
+        return "fb2.zip".to_string();
+    }
+    name.rsplit('.')
+        .next()
+        .filter(|ext| !ext.is_empty() && ext.len() <= 8 && name.contains('.'))
+        .map(|ext| ext.to_lowercase())
+        .unwrap_or_else(|| "bin".to_string())
 }
 
 fn idle_hint(mode: RuntimeMode, lang: AppLanguage) -> &'static str {

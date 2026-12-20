@@ -244,6 +244,14 @@ fn format_saved_card_message(card: &SavedCard, used_fallback: bool, lang: AppLan
         });
     }
 
+    if card.attachment_rel_path.is_some() {
+        lines.push(if is_en {
+            "📎 File attached in Vault.".to_string()
+        } else {
+            "📎 Файл прикреплён в Vault.".to_string()
+        });
+    }
+
     if used_fallback {
         lines.push(if is_en {
             "⚠️ LLM returned invalid JSON — saved as a raw note.".to_string()

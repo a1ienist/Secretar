@@ -10,6 +10,7 @@ pub enum InputKind {
     Voice,
     Audio,
     PhotoCaption,
+    Document,
 }
 
 impl InputKind {
@@ -47,6 +48,8 @@ pub struct QueuedItem {
     pub text: Option<String>,
     #[serde(default)]
     pub media_path: Option<PathBuf>,
+    #[serde(default)]
+    pub original_filename: Option<String>,
     pub created_at: DateTime<Utc>,
     pub status: QueueStatus,
     #[serde(default)]
@@ -158,6 +161,8 @@ pub struct SavedCard {
     pub rating: Option<f32>,
     pub file_path: PathBuf,
     pub cover_rel_path: Option<String>,
+    #[serde(default)]
+    pub attachment_rel_path: Option<String>,
     pub tags: Vec<String>,
     pub summary: String,
     pub created_shelf: bool,
@@ -180,6 +185,8 @@ pub struct CardIndexEntry {
     pub rel_path: String,
     #[serde(default)]
     pub cover_rel_path: Option<String>,
+    #[serde(default)]
+    pub attachment_rel_path: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]

@@ -23,6 +23,7 @@ use uuid::Uuid;
 pub struct VaultManager {
     vault_path: PathBuf,
     assets_dir: PathBuf,
+    files_dir: PathBuf,
     shelves_path: PathBuf,
     allow_auto_create_shelves: bool,
     index: CardIndex,
@@ -36,11 +37,13 @@ impl VaultManager {
         allow_auto_create_shelves: bool,
     ) -> CoreResult<Self> {
         let assets_dir = vault_path.join("assets");
+        let files_dir = vault_path.join("files");
         let shelves_path = data_dir.join("shelves.json");
         let index = CardIndex::new(data_dir)?;
         Ok(Self {
             vault_path,
             assets_dir,
+            files_dir,
             shelves_path,
             allow_auto_create_shelves,
             index,
@@ -56,12 +59,53 @@ impl VaultManager {
         &self.assets_dir
     }
 
+    pub fn files_dir(&self) -> &Path {
+        &self.files_dir
+    }
+
+    /// Save an uploaded document into `<Vault>/files/`, returning its vault-relative path (`files/...`).
+    pub fn store_attachment(&self, src: &Path, desired_name: &str) -> CoreResult<String> {
+        std::fs::create_dir_all(&self.files_dir)?;
+        let (raw_stem, ext) = split_filename_ext(desired_name);
+        let stem = sanitize_filename(&raw_stem);
+        let suffix = if ext.is_empty() {
+            String::new()
+        } else {
+            format!(".{ext}")
+        };
+        let mut target = self.files_dir.join(format!("{stem}{suffix}"));
+        let mut counter = 2usize;
+        while target.exists() {
+            target = self.files_dir.join(format!("{stem} ({counter}){suffix}"));
+            counter += 1;
+        }
+        std::fs::copy(src, &target)?;
+        let saved_name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("attachment");
+        Ok(format!("files/{saved_name}"))
+    }
+
+    /// Save raw cover image bytes into `<Vault>/assets/`, returning the bare filename.
+    pub fn store_cover_bytes(&self, bytes: &[u8], stem: &str, ext: &str) -> CoreResult<String> {
+        std::fs::create_dir_all(&self.assets_dir)?;
+        let clean_stem = sanitize_filename(stem);
+        let clean_ext = ext.trim().trim_start_matches('.').to_lowercase();
+        let final_ext = if clean_ext.is_empty() { "jpg" } else { &clean_ext };
+        let filename = format!("{clean_stem}.{final_ext}");
+        let target = self.assets_dir.join(&filename);
+        std::fs::write(&target, bytes)?;
+        Ok(filename)
+    }
+
     /// Initialize Vault folders, default `.base` views (upgrading legacy views lacking `note.rating`),
     /// and `Главная.md`.
     pub async fn ensure_initialized(&self) -> CoreResult<()> {
         let _guard = self.lock.lock().await;
         std::fs::create_dir_all(&self.vault_path)?;
         std::fs::create_dir_all(&self.assets_dir)?;
+        std::fs::create_dir_all(&self.files_dir)?;
 
         let shelves = self.load_shelves_unlocked()?;
         self.save_shelves_unlocked(&shelves)?;
@@ -196,6 +240,7 @@ impl VaultManager {
         item: &ExtractedItem,
         enriched: &EnrichedMetadata,
         cover_filename: Option<&str>,
+        attachment_rel_path: Option<&str>,
         raw_transcript: Option<&str>,
         include_transcript_callout: bool,
         lang: AppLanguage,
@@ -230,6 +275,7 @@ impl VaultManager {
                 item,
                 enriched,
                 cover_filename,
+                attachment_rel_path,
                 raw_transcript,
                 include_transcript_callout,
                 lang,
@@ -240,6 +286,7 @@ impl VaultManager {
             item,
             enriched,
             cover_filename,
+            attachment_rel_path,
             raw_transcript,
             include_transcript_callout,
             lang,
@@ -261,6 +308,7 @@ impl VaultManager {
             item,
             enriched,
             cover_filename,
+            None,
             raw_transcript,
             include_transcript_callout,
             lang,
@@ -274,6 +322,7 @@ impl VaultManager {
         item: &ExtractedItem,
         enriched: &EnrichedMetadata,
         cover_filename: Option<&str>,
+        attachment_rel_path: Option<&str>,
         raw_transcript: Option<&str>,
         include_transcript_callout: bool,
         lang: AppLanguage,
@@ -341,6 +390,7 @@ impl VaultManager {
         let cover_rel_path = cover_filename
             .map(|name| format!("assets/{name}"))
             .unwrap_or_default();
+        let attach_rel = attachment_rel_path.unwrap_or("").to_string();
         let created_at = Utc::now();
 
         let source_url = enriched
@@ -379,6 +429,7 @@ impl VaultManager {
             updated: None,
             source_url,
             cover_rel_path: cover_rel_path.clone(),
+            attachment_rel_path: attach_rel.clone(),
             author_or_creator,
             year,
             summary: summary.clone(),
@@ -406,6 +457,11 @@ impl VaultManager {
         } else {
             Some(cover_rel_path)
         };
+        let attach_opt = if attach_rel.is_empty() {
+            None
+        } else {
+            Some(attach_rel)
+        };
 
         self.index.upsert(CardIndexEntry {
             id: card_id.clone(),
@@ -416,6 +472,7 @@ impl VaultManager {
             aliases,
             rel_path,
             cover_rel_path: cover_opt.clone(),
+            attachment_rel_path: attach_opt.clone(),
             tags: item.tags.clone(),
             summary: summary.clone(),
             created_at,
@@ -429,6 +486,7 @@ impl VaultManager {
             rating: item.rating,
             file_path,
             cover_rel_path: cover_opt,
+            attachment_rel_path: attach_opt,
             tags: item.tags.clone(),
             summary,
             created_shelf,
@@ -443,6 +501,7 @@ impl VaultManager {
         item: &ExtractedItem,
         enriched: &EnrichedMetadata,
         cover_filename: Option<&str>,
+        attachment_rel_path: Option<&str>,
         raw_transcript: Option<&str>,
         include_transcript_callout: bool,
         lang: AppLanguage,
@@ -508,6 +567,12 @@ impl VaultManager {
             .map(|name| format!("assets/{name}"))
             .or(old.cover_rel_path)
             .or(entry.cover_rel_path.clone())
+            .unwrap_or_default();
+
+        let attach_rel = attachment_rel_path
+            .map(str::to_string)
+            .or(old.attachment_rel_path)
+            .or(entry.attachment_rel_path.clone())
             .unwrap_or_default();
 
         // Prefer verified enrichment metadata over possibly hallucinated old LLM fields.
@@ -593,6 +658,7 @@ impl VaultManager {
             updated: Some(now),
             source_url,
             cover_rel_path: cover_rel_path.clone(),
+            attachment_rel_path: attach_rel.clone(),
             author_or_creator,
             year,
             summary: summary.clone(),
@@ -615,12 +681,18 @@ impl VaultManager {
         } else {
             Some(cover_rel_path)
         };
+        let attach_opt = if attach_rel.is_empty() {
+            None
+        } else {
+            Some(attach_rel)
+        };
 
         entry.title = title.clone();
         entry.status = status.clone();
         entry.rating = rating;
         entry.aliases = aliases;
         entry.cover_rel_path = cover_opt.clone();
+        entry.attachment_rel_path = attach_opt.clone();
         entry.tags = tags.clone();
         entry.summary = summary.clone();
         self.index.upsert(entry.clone())?;
@@ -633,6 +705,7 @@ impl VaultManager {
             rating,
             file_path,
             cover_rel_path: cover_opt,
+            attachment_rel_path: attach_opt,
             tags,
             summary,
             created_shelf: false,
@@ -767,6 +840,22 @@ impl VaultManager {
         }
         Ok(matches)
     }
+}
+
+fn split_filename_ext(name: &str) -> (String, String) {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".fb2.zip") {
+        return (name[..name.len() - 8].to_string(), "fb2.zip".to_string());
+    }
+    if let Some(pos) = name.rfind('.') {
+        if pos > 0 && pos + 1 < name.len() {
+            return (
+                name[..pos].to_string(),
+                name[pos + 1..].to_lowercase(),
+            );
+        }
+    }
+    (name.to_string(), String::new())
 }
 
 fn default_status_for_lang(shelf: &ShelfInfo, lang: AppLanguage) -> String {
@@ -987,6 +1076,7 @@ mod tests {
                 &update_item,
                 &enriched,
                 Some("la.jpg"),
+                Some("files/test.epub"),
                 Some("Поставь 10"),
                 true,
                 AppLanguage::Ru,
@@ -998,10 +1088,13 @@ mod tests {
         assert_eq!(updated.shelf, "Фильмы");
         assert_eq!(updated.status, "просмотрено");
         assert_eq!(updated.rating, Some(10.0));
+        assert_eq!(updated.attachment_rel_path.as_deref(), Some("files/test.epub"));
         assert_eq!(mgr.list_cards(None, 20).await.unwrap().len(), 1);
 
         let content = std::fs::read_to_string(&updated.file_path).unwrap();
         assert!(content.contains("rating: 10"));
+        assert!(content.contains("file: \"files/test.epub\""));
+        assert!(content.contains("[[files/test.epub]]"));
         assert!(content.contains("Неплохой нуарчик."));
         assert!(content.contains("![[assets/la.jpg|280]]"));
         assert!(content.contains("Хочу посмотреть LA Confidental"));

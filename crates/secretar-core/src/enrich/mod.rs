@@ -334,10 +334,16 @@ impl HybridEnricher {
                     .and_then(|l| l.landing_page_url.clone());
                 let source_url = oa_url.clone().or(landing).or_else(|| w.doi.clone());
                 let mut score: i32 = 0;
+                let title_rel = query_relevance_score(&title, &cleaned);
+                let abs_rel = query_relevance_score(&abstract_text, &cleaned);
+                if title_rel == 0 && abs_rel == 0 {
+                    return None;
+                }
+                score += (title_rel as i32) * 15 + (abs_rel as i32) * 5;
                 if word_count >= 40 {
-                    score += 30;
+                    score += 20;
                 } else if word_count >= 15 {
-                    score += 12;
+                    score += 10;
                 }
                 if oa_url.is_some() {
                     score += 10;
@@ -347,7 +353,7 @@ impl HybridEnricher {
                 }
                 if let Some(y) = w.publication_year {
                     if y >= 2015 {
-                        score += 5;
+                        score += 4;
                     }
                 }
                 Some((score, w, title, abstract_text, source_url))
@@ -436,8 +442,22 @@ impl HybridEnricher {
             .results
             .into_iter()
             .map(|r| r.bibjson)
-            .filter(|b| b.title.as_deref().map(|t| !t.trim().is_empty()).unwrap_or(false))
-            .max_by_key(|b| b.summary.as_deref().map(|s| s.len()).unwrap_or(0))?;
+            .filter_map(|b| {
+                let title = b.title.as_deref()?.trim().to_string();
+                if title.is_empty() {
+                    return None;
+                }
+                let abs = b.summary.as_deref().unwrap_or("");
+                let title_rel = query_relevance_score(&title, &cleaned);
+                let abs_rel = query_relevance_score(abs, &cleaned);
+                if title_rel == 0 && abs_rel == 0 {
+                    return None;
+                }
+                let score = title_rel * 15 + abs_rel * 5 + usize::from(abs.len() > 120) * 6;
+                Some((score, b))
+            })
+            .max_by_key(|(score, _)| *score)
+            .map(|(_, b)| b)?;
 
         let title = best.title?.trim().to_string();
         let abstract_text = best
@@ -685,7 +705,7 @@ impl HybridEnricher {
 
         for q in attempts {
             let search_url = format!(
-                "https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit=1&format=json",
+                "https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit=5&format=json",
                 percent_encode(&q)
             );
             let Ok(resp) = self.client.get(&search_url).send().await else {
@@ -697,8 +717,13 @@ impl HybridEnricher {
             let Ok(parsed) = resp.json::<WikiSearchResponse>().await else {
                 continue;
             };
-            if let Some(hit) = parsed.query.and_then(|q| q.search.into_iter().next()) {
-                return Some(hit.title);
+            if let Some(hits) = parsed.query.map(|q| q.search) {
+                if let Some(best) = hits.iter().find(|h| !is_wiki_list_title(&h.title)) {
+                    return Some(best.title.clone());
+                }
+                if let Some(first) = hits.into_iter().next() {
+                    return Some(first.title);
+                }
             }
         }
         None
@@ -745,9 +770,10 @@ impl HybridEnricher {
             AppLanguage::En => ("en", hint_en, "ru", hint_ru),
         };
         if let Some(mut meta) = self.wiki_lookup_lang(first, query, first_hint).await {
+            // Only borrow a missing cover image from the alternate language so descriptions never mix languages.
             if meta.cover_url.is_none() {
                 if let Some(alt) = self.wiki_lookup_lang(second, query, second_hint).await {
-                    merge_missing_metadata(&mut meta, alt);
+                    meta.cover_url = alt.cover_url;
                 }
             }
             return Some(meta);
@@ -836,6 +862,39 @@ pub fn reconstruct_openalex_abstract(index: &HashMap<String, Vec<usize>>) -> Str
         .join(" ")
 }
 
+fn is_wiki_list_title(title: &str) -> bool {
+    let lower = title.trim().to_lowercase();
+    lower.starts_with("list of ")
+        || lower.starts_with("список ")
+        || lower.starts_with("category:")
+        || lower.starts_with("категория:")
+}
+
+/// Count unique meaningful query stems (`>= 4` chars, 5-char stem prefix) found in `text`.
+pub fn query_relevance_score(text: &str, query: &str) -> usize {
+    let text_lower = text.to_lowercase().replace('ё', "е");
+    let mut stems: Vec<String> = Vec::new();
+    for raw in query.split_whitespace() {
+        let cleaned: String = raw
+            .to_lowercase()
+            .replace('ё', "е")
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect();
+        if cleaned.chars().count() < 4 {
+            continue;
+        }
+        let stem: String = cleaned.chars().take(5).collect();
+        if !stems.contains(&stem) {
+            stems.push(stem);
+        }
+    }
+    stems
+        .into_iter()
+        .filter(|stem| text_lower.contains(stem.as_str()))
+        .count()
+}
+
 fn pick_best_cyberleninka_hit(
     hits: Vec<CyberLeninkaHit>,
     query: &str,
@@ -851,11 +910,18 @@ fn pick_best_cyberleninka_hit(
 
     hits.into_iter()
         .filter(|h| !h.link.trim().is_empty() && !h.name.trim().is_empty())
-        .max_by_key(|h| {
-            let text = format!("{} {}", h.name, h.annotation).to_lowercase();
-            let mut score: i32 = 0;
-            if !h.annotation.trim().is_empty() {
-                score += 20;
+        .filter_map(|h| {
+            let clean_name = clean_inline_html(&h.name);
+            let clean_ann = clean_inline_html(&h.annotation);
+            let title_rel = query_relevance_score(&clean_name, query);
+            let ann_rel = query_relevance_score(&clean_ann, query);
+            if title_rel == 0 && ann_rel == 0 {
+                return None;
+            }
+            let text = format!("{clean_name} {clean_ann}").to_lowercase();
+            let mut score: i32 = (title_rel as i32) * 15 + (ann_rel as i32) * 5;
+            if !clean_ann.is_empty() {
+                score += 15;
             }
             if wants_culture {
                 for kw in [
@@ -883,8 +949,10 @@ fn pick_best_cyberleninka_hit(
                     score += 4;
                 }
             }
-            score
+            Some((score, h))
         })
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, h)| h)
 }
 
 fn pick_analytical_wiki_text(full: &str, max_chars: usize) -> String {
@@ -1260,17 +1328,13 @@ impl Enricher for HybridEnricher {
         let shelf_lower = item.shelf.to_lowercase();
         let type_lower = item.item_type.to_lowercase();
 
-        // Article search mode: use English (OpenAlex/DOAJ/EN Wiki) or Russian (CyberLeninka/RU Wiki).
-        if item.search_query.is_some()
-            || type_lower == "article"
-            || shelf_lower.contains("стат")
-            || shelf_lower.contains("article")
+        // Only run external article search when explicitly requested via `search_query`
+        // (so forwarded long posts and uploaded documents are never replaced by unrelated search hits).
+        if let Some(query) = item
+            .search_query
+            .as_deref()
+            .filter(|q| !q.trim().is_empty())
         {
-            let query = item
-                .search_query
-                .as_deref()
-                .filter(|q| !q.trim().is_empty())
-                .unwrap_or(&item.title);
             let found = match lang {
                 AppLanguage::En => {
                     debug!(query = %query, "searching English article via OpenAlex + DOAJ");
@@ -1339,7 +1403,12 @@ impl Enricher for HybridEnricher {
             return result;
         }
 
-        if !shelf_lower.contains("дневник") && !shelf_lower.contains("diary") {
+        if !shelf_lower.contains("дневник")
+            && !shelf_lower.contains("diary")
+            && type_lower != "article"
+            && !shelf_lower.contains("стат")
+            && !shelf_lower.contains("article")
+        {
             debug!(title = %item.title, shelf = %item.shelf, lang = %lang, "enriching item via Wikipedia");
             if let Some(wiki) = self.enrich_wikipedia(&item.title, lang, None, None).await {
                 return wiki;
@@ -1736,5 +1805,20 @@ mod tests {
             reconstruct_openalex_abstract(&idx),
             "Free will matters and will"
         );
+    }
+
+    #[test]
+    fn filters_irrelevant_articles_and_wiki_lists() {
+        assert_eq!(
+            query_relevance_score("Post-Soviet migrants in Germany", "Clockwork Orange culture"),
+            0
+        );
+        assert!(
+            query_relevance_score("A Clockwork Orange in British Culture", "Clockwork Orange culture")
+                >= 2
+        );
+        assert!(is_wiki_list_title("List of Neon Genesis Evangelion films"));
+        assert!(is_wiki_list_title("Список фильмов"));
+        assert!(!is_wiki_list_title("Neon Genesis Evangelion"));
     }
 }

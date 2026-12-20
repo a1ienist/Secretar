@@ -2,6 +2,7 @@ pub mod config;
 pub mod domain;
 pub mod enrich;
 pub mod error;
+pub mod files;
 pub mod llm;
 pub mod pipeline;
 pub mod queue;

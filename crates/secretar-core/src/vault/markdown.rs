@@ -79,6 +79,7 @@ pub struct CardRenderData {
     pub updated: Option<DateTime<Utc>>,
     pub source_url: String,
     pub cover_rel_path: String,
+    pub attachment_rel_path: String,
     pub author_or_creator: String,
     pub year: Option<u16>,
     pub summary: String,
@@ -102,6 +103,7 @@ pub struct ExistingCardData {
     pub created: Option<DateTime<Utc>>,
     pub source_url: Option<String>,
     pub cover_rel_path: Option<String>,
+    pub attachment_rel_path: Option<String>,
     pub author_or_creator: Option<String>,
     pub year: Option<u16>,
     pub summary: Option<String>,
@@ -133,6 +135,12 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
     }
     out.push_str(&format!("source_url: {}\n", yaml_quote(&data.source_url)));
     out.push_str(&format!("cover: {}\n", yaml_quote(&data.cover_rel_path)));
+    if !data.attachment_rel_path.is_empty() {
+        out.push_str(&format!(
+            "file: {}\n",
+            yaml_quote(&data.attachment_rel_path)
+        ));
+    }
     if !data.author_or_creator.is_empty() {
         out.push_str(&format!(
             "author_or_creator: {}\n",
@@ -232,6 +240,13 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
         out.push_str(&format!(
             "> - **{lbl_source}:** [{link_label}]({})\n",
             data.source_url
+        ));
+    }
+    if !data.attachment_rel_path.is_empty() {
+        let file_label = if is_en { "File" } else { "Файл" };
+        out.push_str(&format!(
+            "> - **{file_label}:** [[{}]]\n",
+            data.attachment_rel_path
         ));
     }
     out.push('\n');
@@ -424,6 +439,7 @@ fn parse_frontmatter(fm: &str, data: &mut ExistingCardData) {
             }
             "source_url" => data.source_url = non_empty(unquote_yaml(val)),
             "cover" => data.cover_rel_path = non_empty(unquote_yaml(val)),
+            "file" => data.attachment_rel_path = non_empty(unquote_yaml(val)),
             "author_or_creator" => data.author_or_creator = non_empty(unquote_yaml(val)),
             "year" => data.year = val.parse::<u16>().ok(),
             "summary" => data.summary = non_empty(unquote_yaml(val)),
@@ -551,6 +567,7 @@ mod tests {
             updated: Some(Utc::now()),
             source_url: "https://en.wikipedia.org/wiki/L.A._Confidential_(film)".into(),
             cover_rel_path: "assets/la.jpg".into(),
+            attachment_rel_path: String::new(),
             author_or_creator: "Curtis Hanson".into(),
             year: Some(1997),
             summary: "Neo-noir crime thriller.".into(),

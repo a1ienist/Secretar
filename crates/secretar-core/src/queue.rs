@@ -58,6 +58,19 @@ impl QueueStore {
         text: Option<String>,
         media_path: Option<PathBuf>,
     ) -> CoreResult<QueuedItem> {
+        self.enqueue_with_filename(chat_id, user_id, kind, text, media_path, None)
+            .await
+    }
+
+    pub async fn enqueue_with_filename(
+        &self,
+        chat_id: i64,
+        user_id: u64,
+        kind: InputKind,
+        text: Option<String>,
+        media_path: Option<PathBuf>,
+        original_filename: Option<String>,
+    ) -> CoreResult<QueuedItem> {
         let _guard = self.lock.lock().await;
         let mut items = self.read_unlocked()?;
         let item = QueuedItem {
@@ -67,6 +80,7 @@ impl QueueStore {
             kind,
             text,
             media_path,
+            original_filename,
             created_at: Utc::now(),
             status: QueueStatus::Pending,
             attempts: 0,
