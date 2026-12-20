@@ -66,6 +66,7 @@
 
 ## Documentation
 
+- [docs/LIBRARY_API.md](docs/LIBRARY_API.md) — Book & Video Library API contract (OPDS 1.2/2.0, Custom JSON, Jellyfin/Emby, Plex).
 - [docs/SETUP.en.md](docs/SETUP.en.md) — Step-by-step setup guide (English).
 - [docs/SETUP.md](docs/SETUP.md) — Step-by-step setup guide (Russian).
 - [docs/SPEC.md](docs/SPEC.md) — Architecture and product specification (Russian).

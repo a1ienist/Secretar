@@ -64,6 +64,7 @@
 ## Документация
 
 - [docs/SPEC.md](docs/SPEC.md) — спецификация архитектуры и форматов.
+- [docs/LIBRARY_API.md](docs/LIBRARY_API.md) — документация API библиотек книг и видео (OPDS 1.2/2.0, Custom JSON, Jellyfin/Emby, Plex).
 - [docs/SETUP.md](docs/SETUP.md) — установка под Windows (RU).
 - [docs/SETUP.en.md](docs/SETUP.en.md) — установка под Windows (EN).
 - [AGENTS.md](AGENTS.md) — архитектурные инварианты и проектные скиллы.
