@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 pub const DEFAULT_THEME_NAME: &str = "Secretar Midnight Glass";
-pub const THEME_VERSION_MARKER: &str = "/* secretar-glass-theme-v3 */";
+pub const THEME_VERSION_MARKER: &str = "/* secretar-glass-theme-v4 */";
 
 /// Design tokens for one built-in Secretar Liquid Glass theme for Obsidian.
 #[derive(Debug, Clone)]
@@ -676,6 +676,31 @@ body.theme-light {{
   border-radius: 16px !important;
   box-shadow: var(--sg-card-shadow);
   padding: 14px 18px !important;
+}}
+
+/* Synced book highlights & notes inside ## Цитаты и заметки */
+.callout[data-callout="note"] {{
+  background: rgba({accent_rgb}, 0.08) !important;
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid rgba({accent_rgb}, 0.24) !important;
+  border-left: 3px solid var(--sg-accent) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--sg-card-shadow);
+  padding: 12px 16px !important;
+  margin: 10px 0 !important;
+}}
+
+.callout[data-callout="note"] .callout-title {{
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: {text_muted};
+  letter-spacing: 0.02em;
+}}
+
+.callout[data-callout="note"] .callout-content p {{
+  margin: 0.35em 0;
+  line-height: 1.58;
 }}
 
 .callout[data-callout="info"] .callout-title {{

@@ -71,17 +71,58 @@ pub fn parse_document(path: &Path, original_filename: &str) -> ParsedDocument {
                 ..Default::default()
             }
         })
+    } else if lower_name.ends_with(".odt") {
+        parse_odt(path).unwrap_or_else(|err| {
+            warn!(file = %original_filename, error = %err, "ODT parse failed; falling back to filename");
+            ParsedDocument {
+                suggested_shelf: Some("Статьи".to_string()),
+                item_type: Some("article".to_string()),
+                ..Default::default()
+            }
+        })
+    } else if lower_name.ends_with(".rtf") {
+        parse_rtf(path).unwrap_or_else(|err| {
+            warn!(file = %original_filename, error = %err, "RTF parse failed; falling back to filename");
+            ParsedDocument {
+                suggested_shelf: Some("Книги".to_string()),
+                item_type: Some("book".to_string()),
+                ..Default::default()
+            }
+        })
+    } else if lower_name.ends_with(".cbz") {
+        parse_cbz(path).unwrap_or_else(|err| {
+            warn!(file = %original_filename, error = %err, "CBZ parse failed; falling back to filename");
+            ParsedDocument {
+                suggested_shelf: Some("Книги".to_string()),
+                item_type: Some("book".to_string()),
+                ..Default::default()
+            }
+        })
     } else if lower_name.ends_with(".html") || lower_name.ends_with(".htm") {
         parse_html_file(path)
     } else if lower_name.ends_with(".txt")
         || lower_name.ends_with(".md")
         || lower_name.ends_with(".markdown")
+        || lower_name.ends_with(".log")
+        || lower_name.ends_with(".csv")
+        || lower_name.ends_with(".tsv")
+        || lower_name.ends_with(".json")
+        || lower_name.ends_with(".xml")
+        || lower_name.ends_with(".yaml")
+        || lower_name.ends_with(".yml")
+        || lower_name.ends_with(".toml")
+        || lower_name.ends_with(".ini")
+        || lower_name.ends_with(".cfg")
+        || lower_name.ends_with(".srt")
+        || lower_name.ends_with(".vtt")
+        || lower_name.ends_with(".tex")
     {
         parse_text_file(path)
     } else if lower_name.ends_with(".mobi")
+        || lower_name.ends_with(".azw")
         || lower_name.ends_with(".azw3")
+        || lower_name.ends_with(".prc")
         || lower_name.ends_with(".djvu")
-        || lower_name.ends_with(".rtf")
     {
         ParsedDocument {
             suggested_shelf: Some("Книги".to_string()),
@@ -735,6 +776,260 @@ fn decode_windows_1251(bytes: &[u8]) -> String {
     out
 }
 
+fn parse_odt(path: &Path) -> Result<ParsedDocument, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut zip = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut xml = String::new();
+    zip.by_name("content.xml")
+        .map_err(|e| e.to_string())?
+        .read_to_string(&mut xml)
+        .map_err(|e| e.to_string())?;
+
+    let mut text = String::new();
+    let mut rest = xml.as_str();
+    while let Some(pos) = match (rest.find("<text:p"), rest.find("<text:h")) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    } {
+        let p_start = rest[pos..]
+            .find('>')
+            .map(|i| pos + i + 1)
+            .unwrap_or(rest.len());
+        let is_heading = rest[pos..].starts_with("<text:h");
+        let close_tag = if is_heading { "</text:h>" } else { "</text:p>" };
+        let Some(end_rel) = rest[p_start..].find(close_tag) else {
+            break;
+        };
+        let inner = &rest[p_start..p_start + end_rel];
+        let clean = strip_xml_tags(inner);
+        let trimmed = clean.trim();
+        if !trimmed.is_empty() {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(trimmed);
+            if text.chars().count() >= 6500 {
+                break;
+            }
+        }
+        rest = &rest[p_start + end_rel + close_tag.len()..];
+    }
+
+    Ok(ParsedDocument {
+        suggested_shelf: Some("Статьи".to_string()),
+        item_type: Some("article".to_string()),
+        extracted_text: text.chars().take(6500).collect(),
+        ..Default::default()
+    })
+}
+
+fn strip_xml_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
+fn parse_rtf(path: &Path) -> Result<ParsedDocument, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let raw = String::from_utf8_lossy(&bytes);
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = String::new();
+    let mut skip_depth: Option<usize> = None;
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    let mut pending_cp1251: Vec<u8> = Vec::new();
+
+    let flush_cp1251 = |buf: &mut Vec<u8>, dst: &mut String| {
+        if !buf.is_empty() {
+            dst.push_str(&decode_windows_1251(buf));
+            buf.clear();
+        }
+    };
+
+    while i < chars.len() {
+        match chars[i] {
+            '{' => {
+                flush_cp1251(&mut pending_cp1251, &mut out);
+                depth += 1;
+                i += 1;
+                if skip_depth.is_none() {
+                    let look: String = chars[i..chars.len().min(i + 18)].iter().collect();
+                    let lower = look.to_lowercase();
+                    if lower.starts_with("\\fonttbl")
+                        || lower.starts_with("\\colortbl")
+                        || lower.starts_with("\\stylesheet")
+                        || lower.starts_with("\\info")
+                        || lower.starts_with("\\pict")
+                        || lower.starts_with("\\*")
+                    {
+                        skip_depth = Some(depth);
+                    }
+                }
+            }
+            '}' => {
+                flush_cp1251(&mut pending_cp1251, &mut out);
+                if skip_depth == Some(depth) {
+                    skip_depth = None;
+                }
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            '\\' => {
+                i += 1;
+                if i >= chars.len() {
+                    break;
+                }
+                let next = chars[i];
+                if skip_depth.is_some() {
+                    i += 1;
+                    continue;
+                }
+                if next == '\'' && i + 2 < chars.len() {
+                    let hex: String = chars[i + 1..i + 3].iter().collect();
+                    if let Ok(b) = u8::from_str_radix(&hex, 16) {
+                        pending_cp1251.push(b);
+                    }
+                    i += 3;
+                } else if matches!(next, '\\' | '{' | '}') {
+                    flush_cp1251(&mut pending_cp1251, &mut out);
+                    out.push(next);
+                    i += 1;
+                } else if next == '\n' || next == '\r' {
+                    flush_cp1251(&mut pending_cp1251, &mut out);
+                    out.push('\n');
+                    i += 1;
+                } else if next.is_ascii_alphabetic() {
+                    flush_cp1251(&mut pending_cp1251, &mut out);
+                    let start = i;
+                    while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                        i += 1;
+                    }
+                    let word: String = chars[start..i].iter().collect();
+                    let num_start = i;
+                    if i < chars.len() && chars[i] == '-' {
+                        i += 1;
+                    }
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    let num_str: String = chars[num_start..i].iter().collect();
+                    if i < chars.len() && chars[i] == ' ' {
+                        i += 1;
+                    }
+                    if word == "par" || word == "line" {
+                        out.push('\n');
+                    } else if word == "tab" {
+                        out.push(' ');
+                    } else if word == "u" {
+                        if let Ok(n) = num_str.parse::<i32>() {
+                            let code = if n < 0 { n + 65536 } else { n } as u32;
+                            if let Some(ch) = char::from_u32(code) {
+                                out.push(ch);
+                            }
+                            if i < chars.len() && chars[i] == '?' {
+                                i += 1;
+                            }
+                        }
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            '\r' | '\n' => {
+                i += 1;
+            }
+            ch => {
+                if skip_depth.is_none() {
+                    flush_cp1251(&mut pending_cp1251, &mut out);
+                    out.push(ch);
+                }
+                i += 1;
+            }
+        }
+        if out.chars().count() >= 6500 {
+            break;
+        }
+    }
+    flush_cp1251(&mut pending_cp1251, &mut out);
+
+    let cleaned = out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    Ok(ParsedDocument {
+        suggested_shelf: Some("Книги".to_string()),
+        item_type: Some("book".to_string()),
+        extracted_text: cleaned.chars().take(6500).collect(),
+        ..Default::default()
+    })
+}
+
+fn parse_cbz(path: &Path) -> Result<ParsedDocument, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut zip = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut img_names: Vec<String> = Vec::new();
+    for i in 0..zip.len() {
+        if let Ok(entry) = zip.by_index(i) {
+            if let Ok(name) = entry.name() {
+                let lower = name.to_lowercase();
+                if lower.ends_with(".jpg")
+                    || lower.ends_with(".jpeg")
+                    || lower.ends_with(".png")
+                    || lower.ends_with(".webp")
+                {
+                    img_names.push(name.into_owned());
+                }
+            }
+        }
+    }
+    img_names.sort();
+    let page_count = if img_names.is_empty() {
+        None
+    } else {
+        Some(img_names.len())
+    };
+    let mut cover_bytes = None;
+    let mut cover_ext = None;
+    if let Some(first) = img_names.first() {
+        if let Ok(mut entry) = zip.by_name(first) {
+            let mut buf = Vec::new();
+            if entry.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+                cover_ext = first
+                    .rsplit('.')
+                    .next()
+                    .map(|e| e.to_lowercase());
+                cover_bytes = Some(buf);
+            }
+        }
+    }
+
+    Ok(ParsedDocument {
+        suggested_shelf: Some("Книги".to_string()),
+        item_type: Some("book".to_string()),
+        page_count,
+        cover_bytes,
+        cover_ext,
+        ..Default::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -823,6 +1118,37 @@ mod tests {
         assert!(parsed.extracted_text.contains("First paragraph"));
         assert!(parsed.extracted_text.contains("Second paragraph"));
         assert_eq!(parsed.suggested_shelf.as_deref(), Some("Статьи"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn parses_odt_paragraphs() {
+        let path = std::env::temp_dir().join(format!("secretar-odt-{}.odt", Uuid::new_v4().simple()));
+        {
+            let file = File::create(&path).unwrap();
+            let mut zip = ZipWriter::new(file);
+            let opts = SimpleFileOptions::default();
+            zip.start_file("content.xml", opts).unwrap();
+            zip.write_all(br#"<office:document-content><office:body><office:text><text:h>Title</text:h><text:p>Hello ODT world.</text:p></office:text></office:body></office:document-content>"#).unwrap();
+            zip.finish().unwrap();
+        }
+        let parsed = parse_document(&path, "essay.odt");
+        assert!(parsed.extracted_text.contains("Title"));
+        assert!(parsed.extracted_text.contains("Hello ODT world."));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn parses_rtf_cp1251_and_unicode() {
+        let path = std::env::temp_dir().join(format!("secretar-rtf-{}.rtf", Uuid::new_v4().simple()));
+        std::fs::write(
+            &path,
+            br#"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\'cf\'f0\'e8\'e2\'e5\'f2\par \u1052?\u1080?\u1088?}"#,
+        )
+        .unwrap();
+        let parsed = parse_document(&path, "note.rtf");
+        assert!(parsed.extracted_text.contains("Привет"));
+        assert!(parsed.extracted_text.contains("Мир"));
         let _ = std::fs::remove_file(&path);
     }
 }

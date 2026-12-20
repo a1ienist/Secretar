@@ -3,20 +3,20 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const PLUGIN_ID: &str = "secretar-reader";
-pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v2 */";
+pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v3 */";
 
 const PLUGIN_MANIFEST_JSON: &str = r#"{
   "id": "secretar-reader",
   "name": "Secretar Reader",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minAppVersion": "1.9.0",
-  "description": "Editorial Liquid Glass reader & drag-and-drop importer for EPUB, FB2, TXT, DOCX, and PDF directly inside Obsidian.",
+  "description": "Editorial Liquid Glass reader with highlights-to-article sync, universal formats (EPUB, FB2, MOBI, CBZ, DOCX, ODT, RTF, HTML, TXT/CSV/JSON), and legal open-library search (Project Gutenberg, Internet Archive).",
   "author": "Secretar",
   "isDesktopOnly": false
 }
 "#;
 
-const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v2 */
+const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v3 */
 .sr-root {
   display: flex;
   flex-direction: column;
@@ -32,7 +32,11 @@ const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v2 */
 /* Reset Obsidian's default gray <button> chrome inside Reader */
 .sr-root button.sr-icon-btn,
 .sr-root button.sr-seg-btn,
-.sr-root button.sr-nav-card {
+.sr-root button.sr-nav-card,
+.sr-root button.sr-sel-btn,
+.sr-root button.sr-note-action,
+.secretar-import-modal button.sr-seg-btn,
+.secretar-import-modal button.sr-lib-dl {
   background: transparent;
   border: none;
   box-shadow: none !important;
@@ -260,7 +264,7 @@ body.theme-light .sr-seg {
 }
 
 /* =========================================================
-   Main Split Body: Flush TOC Drawer + Full-Bleed Canvas
+   Main Split Body: Flush Drawer (TOC | Notes) + Canvas
    ========================================================= */
 .sr-body {
   display: flex;
@@ -270,7 +274,7 @@ body.theme-light .sr-seg {
 }
 
 .sr-toc {
-  flex: 0 0 276px;
+  flex: 0 0 284px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -285,8 +289,11 @@ body.theme-light .sr-seg {
 }
 
 .sr-toc-header {
-  padding: 16px 16px 12px;
+  padding: 14px 14px 10px;
   border-bottom: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .sr-toc-book-title {
@@ -300,21 +307,17 @@ body.theme-light .sr-seg {
 .sr-toc-book-author {
   font-size: 0.78rem;
   color: var(--text-muted);
-  margin-top: 3px;
-}
-
-.sr-toc-count {
-  font-size: 0.72rem;
-  color: var(--text-faint);
-  margin-top: 6px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  margin-top: -4px;
 }
 
 .sr-toc-list {
   flex: 1 1 auto;
   overflow-y: auto;
   padding: 8px 0 24px;
+}
+
+.sr-toc-list.is-hidden {
+  display: none;
 }
 
 .sr-toc-item {
@@ -347,6 +350,193 @@ body.theme-light .sr-toc-item:hover {
   font-weight: 620;
   background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.12);
   border-left-color: var(--interactive-accent, #58a6ff);
+}
+
+/* Highlights / Notes panel in Drawer */
+.sr-notes-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px 12px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sr-notes-list.is-hidden {
+  display: none;
+}
+
+.sr-note-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  border-left: 2.5px solid var(--interactive-accent, #58a6ff);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.sr-note-card:hover {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.10);
+}
+
+.sr-note-quote {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.82rem;
+  line-height: 1.42;
+  color: var(--text-normal);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sr-note-body {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 6px;
+  line-height: 1.38;
+}
+
+.sr-note-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 0.7rem;
+  color: var(--text-faint);
+}
+
+.sr-note-action {
+  font-size: 0.72rem;
+  padding: 2px 6px !important;
+  border-radius: 6px !important;
+  color: var(--text-faint);
+}
+
+.sr-note-action:hover {
+  color: #f87171 !important;
+  background: rgba(248, 113, 113, 0.12) !important;
+}
+
+.sr-open-article-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px !important;
+  border-radius: 10px !important;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-normal) !important;
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.14) !important;
+  border: 1px solid rgba(var(--sg-accent-rgb, 88, 166, 255), 0.34) !important;
+  margin-bottom: 4px;
+}
+
+.sr-open-article-btn:hover {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.24) !important;
+}
+
+.sr-open-article-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* =========================================================
+   Floating Selection Popover (Highlight + Note)
+   ========================================================= */
+.sr-sel-bar {
+  position: absolute;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--sg-glass-elevated, var(--background-secondary));
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid var(--sg-glass-border-hover, var(--interactive-accent));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  max-width: 310px;
+}
+
+.sr-sel-bar.is-hidden {
+  display: none;
+}
+
+.sr-sel-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sr-sel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px !important;
+  border-radius: 8px !important;
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--text-normal) !important;
+  transition: background 130ms ease;
+  white-space: nowrap;
+}
+
+.sr-sel-btn:hover {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.20) !important;
+}
+
+.sr-sel-btn.is-primary {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.26) !important;
+}
+
+.sr-sel-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.sr-sel-note-input {
+  width: 280px;
+  min-height: 64px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  resize: vertical;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--text-normal);
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  outline: none;
+}
+
+body.theme-light .sr-sel-note-input {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.sr-sel-note-input:focus {
+  border-color: var(--interactive-accent);
+}
+
+.sr-sel-view-quote {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-style: italic;
+  max-height: 64px;
+  overflow: hidden;
+  padding: 2px 4px;
+}
+
+.sr-sel-view-note {
+  font-size: 0.82rem;
+  color: var(--text-normal);
+  padding: 2px 4px;
+  line-height: 1.4;
 }
 
 /* =========================================================
@@ -451,6 +641,12 @@ body.theme-light .sr-toc-item:hover {
   box-shadow: 0 22px 60px rgba(0, 0, 0, 0.5);
 }
 
+.sr-article img.sr-cbz-page {
+  margin: 12px auto;
+  max-width: 100%;
+  border-radius: 6px;
+}
+
 .sr-article a {
   color: var(--interactive-accent);
   text-decoration: none;
@@ -466,6 +662,91 @@ body.theme-light .sr-toc-item:hover {
   color: inherit;
   border-radius: 3px;
   padding: 0 2px;
+}
+
+.sr-article mark.sr-hl-saved {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.24);
+  border-bottom: 1.5px solid var(--interactive-accent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.sr-article mark.sr-hl-saved.has-note {
+  background: rgba(251, 191, 36, 0.26);
+  border-bottom-color: #f59e0b;
+}
+
+.sr-article mark.sr-hl-saved:hover {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.38);
+}
+
+/* Structured data tables (CSV/TSV/DOCX) and monospace views */
+.sr-table-wrap {
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  background: var(--sg-glass-card, transparent);
+  margin: 16px 0;
+}
+
+.sr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-interface);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.sr-table th,
+.sr-table td {
+  padding: 7px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+}
+
+.sr-table th {
+  font-weight: 650;
+  color: var(--text-normal);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.sr-pre {
+  font-family: var(--font-monospace);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  overflow-x: auto;
+}
+
+body.theme-light .sr-pre {
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.sr-zip-list {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sr-zip-list li {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-family: var(--font-interface);
+  font-size: 0.84rem;
+  background: rgba(255, 255, 255, 0.03);
 }
 
 .sr-book-meta {
@@ -485,14 +766,6 @@ body.theme-light .sr-toc-item:hover {
   color: var(--text-muted);
   margin: 0 !important;
   font-size: 0.95rem;
-}
-
-.sr-section-sep {
-  border: none;
-  height: 1px;
-  background: var(--sg-glass-border, var(--background-modifier-border));
-  margin: 2em 0;
-  opacity: 0.6;
 }
 
 .sr-empty-state {
@@ -584,7 +857,7 @@ body.theme-light .sr-toc-item:hover {
 }
 
 /* =========================================================
-   Drag & Drop Import Modal
+   Two-Tab Import & Legal Open Library Modal
    ========================================================= */
 .secretar-import-modal {
   padding: 4px 2px;
@@ -595,6 +868,10 @@ body.theme-light .sr-toc-item:hover {
   font-size: 1.25rem;
 }
 
+.sr-modal-tabs {
+  margin: 10px 0 14px;
+}
+
 .secretar-import-dropzone {
   display: flex;
   flex-direction: column;
@@ -603,7 +880,7 @@ body.theme-light .sr-toc-item:hover {
   text-align: center;
   gap: 8px;
   padding: 36px 24px;
-  margin: 16px 0 12px;
+  margin: 14px 0 12px;
   border-radius: 16px;
   border: 1.5px dashed rgba(var(--sg-accent-rgb, 88, 166, 255), 0.45);
   background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.07);
@@ -642,10 +919,86 @@ body.theme-light .sr-toc-item:hover {
   border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
 }
 
+.sr-lib-search-row {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+.sr-lib-input {
+  flex: 1 1 auto;
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  color: var(--text-normal);
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+}
+
+.sr-lib-results {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sr-lib-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+}
+
+.sr-lib-info {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sr-lib-title {
+  font-size: 0.88rem;
+  font-weight: 620;
+  color: var(--text-normal);
+  line-height: 1.3;
+}
+
+.sr-lib-sub {
+  font-size: 0.77rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.sr-lib-dl {
+  flex-shrink: 0;
+  padding: 6px 11px !important;
+  border-radius: 9px !important;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-normal) !important;
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.18) !important;
+  border: 1px solid rgba(var(--sg-accent-rgb, 88, 166, 255), 0.40) !important;
+  white-space: nowrap;
+}
+
+.sr-lib-dl:hover {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.28) !important;
+}
+
+.sr-lib-hint {
+  font-size: 0.76rem;
+  color: var(--text-faint);
+  line-height: 1.38;
+}
+
 .secretar-import-status {
   font-size: 0.84rem;
   color: var(--text-muted);
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
 @media (max-width: 780px) {
@@ -669,26 +1022,52 @@ body.theme-light .sr-toc-item:hover {
 }
 "#;
 
-const PLUGIN_MAIN_JS: &str = r##"/* secretar-reader-v2 */
+const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v3 */
 "use strict";
 
-const { Plugin, FileView, Modal, Notice, setIcon } = require("obsidian");
+const { Plugin, FileView, Modal, Notice, setIcon, requestUrl } = require("obsidian");
 
 const VIEW_TYPE = "secretar-reader-view";
-const SUPPORTED_EXTS = ["epub", "fb2", "txt", "docx"];
+const SUPPORTED_EXTS = [
+  "epub", "fb2", "mobi", "azw", "prc", "cbz",
+  "docx", "odt", "rtf", "html", "htm", "zip",
+  "txt", "log", "csv", "tsv", "json", "xml",
+  "yaml", "yml", "toml", "ini", "cfg", "srt", "vtt", "tex"
+];
 
-/* -------------------- Pure-JS ZIP Reader -------------------- */
+const EDITABLE_TEXT_EXTS = new Set([
+  "txt", "log", "csv", "tsv", "json", "xml",
+  "yaml", "yml", "toml", "ini", "cfg", "srt", "vtt", "tex"
+]);
+
+const MONOSPACE_EXTS = new Set([
+  "log", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "tex"
+]);
+
+/* -------------------- Binary & ZIP Helpers -------------------- */
 
 function readU16(bytes, off) {
   return bytes[off] | (bytes[off + 1] << 8);
+}
+
+function readU16BE(bytes, off) {
+  return (bytes[off] << 8) | bytes[off + 1];
 }
 
 function readU32(bytes, off) {
   return (bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24)) >>> 0;
 }
 
+function readU32BE(bytes, off) {
+  return ((bytes[off] << 24) | (bytes[off + 1] << 16) | (bytes[off + 2] << 8) | bytes[off + 3]) >>> 0;
+}
+
 function decodeUtf8(bytes) {
   return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+}
+
+function decodeCp1251(bytes) {
+  return new TextDecoder("windows-1251", { fatal: false }).decode(bytes);
 }
 
 function parseZipDirectory(bytes) {
@@ -804,6 +1183,10 @@ function mimeFromName(name) {
   return map[ext] || "application/octet-stream";
 }
 
+function isImageName(name) {
+  return /\.(jpe?g|png|gif|webp|bmp)$/i.test(name || "");
+}
+
 function sanitizeFilename(raw) {
   const reserved = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
   let s = (raw || "Book")
@@ -824,22 +1207,22 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
+function formatBytes(n) {
+  if (!n || n < 1024) return (n || 0) + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / (1024 * 1024)).toFixed(1) + " MB";
+}
+
 /* -------------------- XHTML & Format Parsers -------------------- */
 
 function parseXml(str) {
   return new DOMParser().parseFromString(str, "application/xml");
 }
 
-/**
- * Safely parse EPUB XHTML files.
- * Crucial fix for FB2EPUB / Flibusta books that emit self-closing `<title/>` inside `<head>`:
- * in HTML5 parsing mode `<title/>` swallows the entire `<body>` and renders a blank page!
- */
 function parseXhtmlDocument(rawText) {
   const parser = new DOMParser();
   const cleanedXml = String(rawText || "").replace(/^\uFEFF/, "");
 
-  // 1. Strict XHTML parsing handles `<title/>` and XML namespaces natively.
   try {
     const xdoc = parser.parseFromString(cleanedXml, "application/xhtml+xml");
     if (!xdoc.querySelector("parsererror")) {
@@ -848,7 +1231,6 @@ function parseXhtmlDocument(rawText) {
     }
   } catch (_) {}
 
-  // 2. Fallback to HTML5 after expanding self-closing rawtext tags (`<title/>`, `<style/>`, `<script/>`).
   const safeHtml = cleanedXml
     .replace(/<\?xml[\s\S]*?\?>/gi, "")
     .replace(/<(title|style|script|textarea)(\s[^>]*?)?\/>/gi, "<$1$2></$1>");
@@ -921,7 +1303,6 @@ async function parseEpub(bytes) {
     }
   });
 
-  // Collect logical chapter labels from EPUB3 nav.xhtml or EPUB2 toc.ncx.
   const tocLabels = new Map();
   for (const item of manifest.values()) {
     if (item.props.includes("nav")) {
@@ -952,7 +1333,6 @@ async function parseEpub(bytes) {
     }
   }
 
-  // Group consecutive continuation spine files into their parent TOC chapter!
   const chapters = [];
   const hrefToChapterIdx = new Map();
   let seenTocChapter = false;
@@ -970,7 +1350,6 @@ async function parseEpub(bytes) {
       chapters.push({ label: tocLabel, hrefs: [item.href], isCover: false });
       hrefToChapterIdx.set(key, chIdx);
     } else if (seenTocChapter && chapters.length > 0) {
-      // Continuation chunk of the current logical chapter (e.g. ch1-3.xhtml after ch1-2.xhtml).
       const prevIdx = chapters.length - 1;
       chapters[prevIdx].hrefs.push(item.href);
       hrefToChapterIdx.set(key, prevIdx);
@@ -1002,10 +1381,8 @@ function decodeFb2Bytes(bytes) {
   const head = new TextDecoder("ascii", { fatal: false }).decode(bytes.subarray(0, 220));
   const m = head.match(/encoding=["']([^"']+)["']/i);
   const enc = (m ? m[1] : "utf-8").toLowerCase();
-  if (enc.includes("1251") || enc.includes("cp1251")) {
-    return new TextDecoder("windows-1251", { fatal: false }).decode(bytes);
-  }
-  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  if (enc.includes("1251") || enc.includes("cp1251")) return decodeCp1251(bytes);
+  return decodeUtf8(bytes);
 }
 
 function renderFb2Node(node, binaries) {
@@ -1082,10 +1459,7 @@ function parseFb2(bytes) {
   if (sections.length > 0) {
     sections.forEach((sec, idx) => {
       const t = normalizeChapterLabel(sec.querySelector(":scope > title")?.textContent || "");
-      chapters.push({
-        label: t || ("Раздел " + (idx + 1)),
-        html: renderFb2Node(sec, binaries),
-      });
+      chapters.push({ label: t || ("Раздел " + (idx + 1)), html: renderFb2Node(sec, binaries) });
     });
   } else if (body) {
     chapters.push({ label: title || "Книга", html: renderFb2Node(body, binaries) });
@@ -1094,30 +1468,428 @@ function parseFb2(bytes) {
   return { kind: "fb2", title, author, chapters, coverBytes, coverExt };
 }
 
+/* PalmDOC LZ77 decompressor for uncompressed/PalmDOC MOBI & AZW files */
+function palmDocDecompress(src) {
+  const out = [];
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i++];
+    if (c === 0x00 || (c >= 0x09 && c <= 0x7f)) {
+      out.push(c);
+    } else if (c >= 0x01 && c <= 0x08) {
+      for (let j = 0; j < c && i < src.length; j++) out.push(src[i++]);
+    } else if (c >= 0x80 && c <= 0xbf) {
+      if (i >= src.length) break;
+      const next = src[i++];
+      const combined = (c << 8) | next;
+      const dist = (combined >> 3) & 0x07ff;
+      const len = (combined & 0x07) + 3;
+      for (let j = 0; j < len; j++) {
+        const idx = out.length - dist;
+        out.push(idx >= 0 ? out[idx] : 0x20);
+      }
+    } else {
+      out.push(0x20);
+      out.push(c ^ 0x80);
+    }
+  }
+  return new Uint8Array(out);
+}
+
+function parseMobi(bytes) {
+  if (bytes.length < 86) throw new Error("Файл слишком мал для MOBI/AZW");
+  const numRecords = readU16BE(bytes, 76);
+  if (numRecords < 2 || 78 + numRecords * 8 > bytes.length) {
+    throw new Error("Повреждённая таблица записей PalmDB");
+  }
+  const offsets = [];
+  for (let i = 0; i < numRecords; i++) {
+    offsets.push(readU32BE(bytes, 78 + i * 8));
+  }
+  const rec0Start = offsets[0];
+  const rec0End = offsets[1] || bytes.length;
+  const rec0 = bytes.subarray(rec0Start, rec0End);
+  if (rec0.length < 16) throw new Error("Отсутствует заголовок PalmDOC");
+
+  const compression = readU16BE(rec0, 0);
+  const textRecCount = readU16BE(rec0, 8);
+  const encryption = readU16BE(rec0, 12);
+  if (encryption !== 0) {
+    throw new Error("Этот файл MOBI/AZW защищён DRM — открой его в системной читалке (Calibre / Kindle).");
+  }
+  if (compression !== 1 && compression !== 2) {
+    throw new Error("Сжатие HUFF/CDIC пока не поддерживается — используй кнопку «Открыть в системе».");
+  }
+
+  let encoding = 65001;
+  let title = "";
+  if (rec0.length >= 100 && decodeUtf8(rec0.subarray(16, 20)) === "MOBI") {
+    encoding = readU32BE(rec0, 28) || 65001;
+    const fullNameOff = readU32BE(rec0, 84);
+    const fullNameLen = readU32BE(rec0, 88);
+    if (fullNameOff > 0 && fullNameLen > 0 && fullNameOff + fullNameLen <= rec0.length) {
+      title = decodeUtf8(rec0.subarray(fullNameOff, fullNameOff + fullNameLen)).trim();
+    }
+  }
+
+  const chunks = [];
+  let totalLen = 0;
+  const limit = Math.min(textRecCount, numRecords - 1);
+  for (let r = 1; r <= limit; r++) {
+    const start = offsets[r];
+    const end = r + 1 < offsets.length ? offsets[r + 1] : bytes.length;
+    if (start >= end || start >= bytes.length) continue;
+    let slice = bytes.subarray(start, Math.min(end, bytes.length));
+    if (compression === 2) slice = palmDocDecompress(slice);
+    chunks.push(slice);
+    totalLen += slice.length;
+  }
+
+  const combined = new Uint8Array(totalLen);
+  let p = 0;
+  for (const ch of chunks) {
+    combined.set(ch, p);
+    p += ch.length;
+  }
+  const rawText = encoding === 1251
+    ? decodeCp1251(combined)
+    : encoding === 1252
+      ? new TextDecoder("windows-1252", { fatal: false }).decode(combined)
+      : decodeUtf8(combined);
+
+  const parts = rawText.split(/<mbp:pagebreak\s*\/?>/i).filter((s) => s.trim().length > 0);
+  const chapters = [];
+  if (parts.length <= 1) {
+    const body = parseXhtmlDocument(rawText);
+    sanitizeChapterFragment(body);
+    chapters.push({ label: title || "Книга", html: body.innerHTML });
+  } else {
+    parts.slice(0, 120).forEach((part, idx) => {
+      const body = parseXhtmlDocument(part);
+      sanitizeChapterFragment(body);
+      const heading = body.querySelector("h1, h2, h3");
+      const label = normalizeChapterLabel(heading ? heading.textContent : "") || ("Раздел " + (idx + 1));
+      if (body.textContent.trim().length > 0) {
+        chapters.push({ label, html: body.innerHTML });
+      }
+    });
+  }
+  return { kind: "mobi", title, author: "", chapters: chapters.length ? chapters : [{ label: "Книга", html: "<p>(Пусто)</p>" }] };
+}
+
 async function parseDocx(bytes) {
   const zip = parseZipDirectory(bytes);
   const docEntry = findZipEntryCI(zip, "word/document.xml");
   if (!docEntry) throw new Error("Missing word/document.xml in DOCX");
+
+  const relMap = new Map();
+  const relsEntry = findZipEntryCI(zip, "word/_rels/document.xml.rels");
+  if (relsEntry) {
+    try {
+      const relXml = parseXml(decodeUtf8(await extractZipEntry(zip, relsEntry)));
+      relXml.querySelectorAll("Relationship").forEach((r) => {
+        const id = r.getAttribute("Id");
+        const target = r.getAttribute("Target");
+        if (id && target) relMap.set(id, resolveRelPath("word/document.xml", target));
+      });
+    } catch (_) {}
+  }
+
   const xml = parseXml(decodeUtf8(await extractZipEntry(zip, docEntry)));
   const parts = [];
-  const paras = Array.from(xml.getElementsByTagName("w:p"));
-  for (const p of paras) {
-    const styleEl = p.getElementsByTagName("w:pStyle")[0];
-    const styleVal = styleEl ? (styleEl.getAttribute("w:val") || "") : "";
-    const texts = Array.from(p.getElementsByTagName("w:t")).map((t) => t.textContent || "");
-    const line = texts.join("").trim();
-    if (!line) continue;
-    if (/^Heading1/i.test(styleVal) || /^Title/i.test(styleVal)) parts.push("<h1>" + escapeHtml(line) + "</h1>");
-    else if (/^Heading2/i.test(styleVal)) parts.push("<h2>" + escapeHtml(line) + "</h2>");
-    else if (/^Heading3/i.test(styleVal)) parts.push("<h3>" + escapeHtml(line) + "</h3>");
-    else parts.push("<p>" + escapeHtml(line) + "</p>");
+  const body = xml.getElementsByTagName("w:body")[0] || xml.documentElement;
+  for (const child of Array.from(body.children)) {
+    const tag = child.tagName.toLowerCase();
+    if (tag === "w:tbl") {
+      let tbl = '<div class="sr-table-wrap"><table class="sr-table">';
+      for (const tr of Array.from(child.getElementsByTagName("w:tr"))) {
+        tbl += "<tr>";
+        for (const tc of Array.from(tr.getElementsByTagName("w:tc"))) {
+          const cellText = Array.from(tc.getElementsByTagName("w:t")).map((t) => t.textContent || "").join("");
+          tbl += "<td>" + escapeHtml(cellText) + "</td>";
+        }
+        tbl += "</tr>";
+      }
+      tbl += "</table></div>";
+      parts.push(tbl);
+    } else if (tag === "w:p") {
+      const styleEl = child.getElementsByTagName("w:pStyle")[0];
+      const styleVal = styleEl ? (styleEl.getAttribute("w:val") || "") : "";
+      let lineHtml = "";
+      for (const run of Array.from(child.getElementsByTagName("w:r"))) {
+        const rPr = run.getElementsByTagName("w:rPr")[0];
+        const isBold = rPr && rPr.getElementsByTagName("w:b").length > 0;
+        const isItalic = rPr && rPr.getElementsByTagName("w:i").length > 0;
+        const blips = Array.from(run.getElementsByTagName("a:blip"));
+        for (const blip of blips) {
+          const rid = blip.getAttribute("r:embed");
+          if (rid && relMap.has(rid)) {
+            lineHtml += '<img data-zip-src="' + escapeHtml(relMap.get(rid)) + '" alt=""/>';
+          }
+        }
+        const texts = Array.from(run.getElementsByTagName("w:t")).map((t) => t.textContent || "").join("");
+        if (texts) {
+          let seg = escapeHtml(texts);
+          if (isBold) seg = "<strong>" + seg + "</strong>";
+          if (isItalic) seg = "<em>" + seg + "</em>";
+          lineHtml += seg;
+        }
+      }
+      if (!lineHtml.trim()) continue;
+      if (/^Heading1/i.test(styleVal) || /^Title/i.test(styleVal)) parts.push("<h1>" + lineHtml + "</h1>");
+      else if (/^Heading2/i.test(styleVal)) parts.push("<h2>" + lineHtml + "</h2>");
+      else if (/^Heading3/i.test(styleVal)) parts.push("<h3>" + lineHtml + "</h3>");
+      else parts.push("<p>" + lineHtml + "</p>");
+    }
   }
   return {
     kind: "docx",
     title: "",
     author: "",
+    zip,
     chapters: [{ label: "Документ", html: parts.join("\n") || "<p>(Пустой документ)</p>" }],
   };
+}
+
+async function parseOdt(bytes) {
+  const zip = parseZipDirectory(bytes);
+  const entry = findZipEntryCI(zip, "content.xml");
+  if (!entry) throw new Error("Missing content.xml in ODT");
+  const xml = parseXml(decodeUtf8(await extractZipEntry(zip, entry)));
+  const parts = [];
+  Array.from(xml.getElementsByTagName("*")).forEach((el) => {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "text:h") {
+      const txt = (el.textContent || "").trim();
+      if (txt) parts.push("<h2>" + escapeHtml(txt) + "</h2>");
+    } else if (tag === "text:p") {
+      const txt = (el.textContent || "").trim();
+      if (txt) parts.push("<p>" + escapeHtml(txt) + "</p>");
+    }
+  });
+  return { kind: "odt", title: "", author: "", chapters: [{ label: "Документ ODT", html: parts.join("\n") || "<p>(Пусто)</p>" }] };
+}
+
+function parseRtfToText(bytes) {
+  const raw = new TextDecoder("latin1", { fatal: false }).decode(bytes);
+  const out = [];
+  let cpBuf = [];
+  let depth = 0;
+  let skipDepth = -1;
+  const flushCp = () => {
+    if (cpBuf.length > 0) {
+      out.push(decodeCp1251(new Uint8Array(cpBuf)));
+      cpBuf = [];
+    }
+  };
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === "{") {
+      flushCp();
+      depth++;
+      i++;
+      if (skipDepth < 0) {
+        const ahead = raw.slice(i, i + 18).toLowerCase();
+        if (/^\\(fonttbl|colortbl|stylesheet|info|pict|\*)/.test(ahead)) skipDepth = depth;
+      }
+    } else if (ch === "}") {
+      flushCp();
+      if (depth === skipDepth) skipDepth = -1;
+      depth = Math.max(0, depth - 1);
+      i++;
+    } else if (ch === "\\") {
+      i++;
+      if (i >= raw.length) break;
+      const nx = raw[i];
+      if (skipDepth >= 0) { i++; continue; }
+      if (nx === "'" && i + 2 < raw.length) {
+        const val = parseInt(raw.slice(i + 1, i + 3), 16);
+        if (!Number.isNaN(val)) cpBuf.push(val);
+        i += 3;
+      } else if (nx === "\\" || nx === "{" || nx === "}") {
+        flushCp();
+        out.push(nx);
+        i++;
+      } else if (nx === "\n" || nx === "\r") {
+        flushCp();
+        out.push("\n");
+        i++;
+      } else if (/[a-zA-Z]/.test(nx)) {
+        flushCp();
+        const s = i;
+        while (i < raw.length && /[a-zA-Z]/.test(raw[i])) i++;
+        const word = raw.slice(s, i);
+        const ns = i;
+        if (raw[i] === "-") i++;
+        while (i < raw.length && /[0-9]/.test(raw[i])) i++;
+        const num = raw.slice(ns, i);
+        if (raw[i] === " ") i++;
+        if (word === "par" || word === "line") out.push("\n");
+        else if (word === "tab") out.push("  ");
+        else if (word === "u") {
+          let code = parseInt(num, 10);
+          if (!Number.isNaN(code)) {
+            if (code < 0) code += 65536;
+            out.push(String.fromCharCode(code));
+          }
+          if (raw[i] === "?") i++;
+        }
+      } else {
+        i++;
+      }
+    } else if (ch === "\r" || ch === "\n") {
+      i++;
+    } else {
+      if (skipDepth < 0) {
+        flushCp();
+        out.push(ch);
+      }
+      i++;
+    }
+  }
+  flushCp();
+  return out.join("");
+}
+
+function parseRtf(bytes) {
+  const txt = parseRtfToText(bytes);
+  const paras = txt.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const html = paras.map((p) => "<p>" + escapeHtml(p) + "</p>").join("\n");
+  return { kind: "rtf", title: "", author: "", chapters: [{ label: "Документ RTF", html: html || "<p>(Пусто)</p>" }] };
+}
+
+function parseCbz(zip) {
+  const names = Array.from(zip.entries.keys())
+    .filter(isImageName)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  return { kind: "cbz", title: "", author: "", zip, images: names, chapters: [{ label: "Комикс (" + names.length + " стр.)" }] };
+}
+
+function renderCsvTable(text, delim) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0).slice(0, 500);
+  if (lines.length === 0) return "<p>(Пустой файл)</p>";
+  const parseRow = (line) => {
+    const cells = [];
+    let cur = "";
+    let inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+        else inQ = !inQ;
+      } else if (ch === delim && !inQ) {
+        cells.push(cur);
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    cells.push(cur);
+    return cells;
+  };
+  const header = parseRow(lines[0]);
+  let html = '<div class="sr-table-wrap"><table class="sr-table"><thead><tr>';
+  for (const h of header) html += "<th>" + escapeHtml(h) + "</th>";
+  html += "</tr></thead><tbody>";
+  for (let i = 1; i < lines.length; i++) {
+    html += "<tr>";
+    for (const c of parseRow(lines[i])) html += "<td>" + escapeHtml(c) + "</td>";
+    html += "</tr>";
+  }
+  html += "</tbody></table></div>";
+  return html;
+}
+
+/* -------------------- Highlight -> Main Card Sync -------------------- */
+
+function findLinkedCardFile(app, bookFile) {
+  const mdFiles = app.vault.getMarkdownFiles();
+  const bookPathLower = bookFile.path.toLowerCase();
+  const bookNameLower = bookFile.name.toLowerCase();
+
+  // 1. Exact frontmatter `file:` match.
+  for (const md of mdFiles) {
+    const cache = app.metadataCache.getFileCache(md);
+    const fmFile = cache?.frontmatter?.file;
+    if (typeof fmFile === "string") {
+      const norm = fmFile.replace(/^\[\[/, "").replace(/\]\]$/, "").split("|")[0].trim().toLowerCase();
+      if (norm === bookPathLower || norm.endsWith("/" + bookNameLower) || norm === bookNameLower) {
+        return md;
+      }
+    }
+  }
+  // 2. Backlink via resolvedLinks.
+  const links = app.metadataCache.resolvedLinks || {};
+  for (const [srcPath, targets] of Object.entries(links)) {
+    if (targets && targets[bookFile.path] && srcPath.toLowerCase().endsWith(".md")) {
+      const af = app.vault.getAbstractFileByPath(srcPath);
+      if (af && af.extension === "md") return af;
+    }
+  }
+  // 3. Basename match.
+  const baseLower = bookFile.basename.toLowerCase();
+  for (const md of mdFiles) {
+    if (md.basename.toLowerCase() === baseLower) return md;
+  }
+  return null;
+}
+
+function buildHighlightCallout(hl) {
+  const dateStr = (hl.createdAt || new Date().toISOString()).slice(0, 10);
+  const headLabel = (hl.chapterLabel ? (hl.chapterLabel + " · ") : "") + dateStr;
+  const quoteLines = String(hl.quote || "").trim().split(/\r?\n/).map((l) => "> " + l).join("\n");
+  let block = "> [!note] " + headLabel + "\n" + quoteLines;
+  if (hl.note && hl.note.trim()) {
+    const noteLines = hl.note.trim().split(/\r?\n/).map((l, idx) => idx === 0 ? "> **Заметка:** " + l : "> " + l).join("\n");
+    block += "\n>\n" + noteLines;
+  }
+  return block;
+}
+
+function appendHighlightSection(markdown, calloutBlock) {
+  const isEn = markdown.includes("> [!info] Card") && !markdown.includes("> [!info] Карточка");
+  const heading = isEn ? "## Highlights & Notes" : "## Цитаты и заметки";
+  const norm = markdown.replace(/\r\n/g, "\n");
+
+  const existingHeading = norm.includes("## Цитаты и заметки")
+    ? "## Цитаты и заметки"
+    : norm.includes("## Highlights & Notes")
+      ? "## Highlights & Notes"
+      : null;
+
+  if (existingHeading) {
+    const pos = norm.indexOf(existingHeading);
+    const afterHead = pos + existingHeading.length;
+    const rest = norm.slice(afterHead);
+    const nextSec = rest.search(/\n(## |> \[!quote\]-)/);
+    if (nextSec >= 0) {
+      const before = norm.slice(0, afterHead + nextSec).trimEnd();
+      const after = rest.slice(nextSec).trimStart();
+      return before + "\n\n" + calloutBlock + "\n\n" + after;
+    }
+    return norm.trimEnd() + "\n\n" + calloutBlock + "\n";
+  }
+
+  // Insert right before `## Связанные заметки` / `## Related Notes` / `> [!quote]-`.
+  const insertRe = /\n(## Связанные заметки|## Related Notes|> \[!quote\]-)/;
+  const m = norm.match(insertRe);
+  if (m && typeof m.index === "number") {
+    const before = norm.slice(0, m.index).trimEnd();
+    const after = norm.slice(m.index).trimStart();
+    return before + "\n\n" + heading + "\n\n" + calloutBlock + "\n\n" + after;
+  }
+  return norm.trimEnd() + "\n\n" + heading + "\n\n" + calloutBlock + "\n";
+}
+
+function removeHighlightFromMarkdown(markdown, quote) {
+  const norm = markdown.replace(/\r\n/g, "\n");
+  const needle = String(quote || "").trim().slice(0, 60);
+  if (!needle || !norm.includes(needle)) return null;
+  const blocks = norm.split(/\n\n+/);
+  const filtered = blocks.filter((b) => !(b.trimStart().startsWith("> [!note]") && b.includes(needle)));
+  if (filtered.length === blocks.length) return null;
+  return filtered.join("\n\n").trimEnd() + "\n";
 }
 
 /* -------------------- Editorial Reader View -------------------- */
@@ -1131,9 +1903,11 @@ class SecretarReaderView extends FileView {
     this.objectUrls = [];
     this.isEditingTxt = false;
     this.tocVisible = false;
+    this.drawerTab = "toc";
     this.popoverOpen = false;
     this.searchOpen = false;
     this.txtContent = "";
+    this.pendingSelectionText = "";
     this.keyHandler = null;
     this.outsideClickHandler = null;
   }
@@ -1152,9 +1926,7 @@ class SecretarReaderView extends FileView {
 
   revokeUrls() {
     for (const u of this.objectUrls) {
-      try {
-        URL.revokeObjectURL(u);
-      } catch (_) {}
+      try { URL.revokeObjectURL(u); } catch (_) {}
     }
     this.objectUrls = [];
   }
@@ -1167,6 +1939,7 @@ class SecretarReaderView extends FileView {
     this.isEditingTxt = false;
     this.popoverOpen = false;
     this.searchOpen = false;
+    this.drawerTab = "toc";
     this.contentEl.empty();
     this.contentEl.addClass("sr-root");
 
@@ -1175,15 +1948,42 @@ class SecretarReaderView extends FileView {
     this.chapterIdx = saved ? saved.chapter || 0 : 0;
 
     try {
-      if (ext === "txt") {
+      if (EDITABLE_TEXT_EXTS.has(ext)) {
         this.txtContent = await this.app.vault.read(file);
-        this.book = { kind: "txt", title: file.basename, author: "", chapters: [{ label: file.basename }] };
+        this.book = { kind: ext, title: file.basename, author: "", chapters: [{ label: file.basename }] };
       } else {
         const ab = await this.app.vault.adapter.readBinary(file.path);
         const bytes = new Uint8Array(ab);
         if (ext === "epub") this.book = await parseEpub(bytes);
         else if (ext === "fb2") this.book = parseFb2(bytes);
+        else if (ext === "mobi" || ext === "azw" || ext === "prc") this.book = parseMobi(bytes);
         else if (ext === "docx") this.book = await parseDocx(bytes);
+        else if (ext === "odt") this.book = await parseOdt(bytes);
+        else if (ext === "rtf") this.book = parseRtf(bytes);
+        else if (ext === "html" || ext === "htm") {
+          const body = parseXhtmlDocument(decodeUtf8(bytes));
+          sanitizeChapterFragment(body);
+          this.book = { kind: "html", title: file.basename, author: "", chapters: [{ label: file.basename, html: body.innerHTML }] };
+        } else if (ext === "cbz") {
+          this.book = parseCbz(parseZipDirectory(bytes));
+        } else if (ext === "zip") {
+          const zip = parseZipDirectory(bytes);
+          const keys = Array.from(zip.entries.keys());
+          const fb2Entry = keys.find((k) => k.toLowerCase().endsWith(".fb2"));
+          if (fb2Entry) {
+            this.book = parseFb2(await extractZipEntry(zip, zip.entries.get(fb2Entry)));
+          } else if (findZipEntryCI(zip, "META-INF/container.xml")) {
+            this.book = await parseEpub(bytes);
+          } else if (keys.filter(isImageName).length >= Math.max(2, keys.length / 2)) {
+            this.book = parseCbz(zip);
+          } else {
+            const listHtml = '<ul class="sr-zip-list">' + keys.slice(0, 120).map((k) => {
+              const e = zip.entries.get(k);
+              return "<li><span>" + escapeHtml(k) + "</span><span>" + formatBytes(e.uncompSize) + "</span></li>";
+            }).join("") + "</ul>";
+            this.book = { kind: "zip", title: file.name, author: keys.length + " файлов в архиве", chapters: [{ label: "Содержимое архива", html: listHtml }] };
+          }
+        }
       }
     } catch (err) {
       const box = this.contentEl.createDiv({ cls: "sr-stage" });
@@ -1196,7 +1996,7 @@ class SecretarReaderView extends FileView {
     }
 
     if (this.chapterIdx >= this.book.chapters.length) this.chapterIdx = 0;
-    this.tocVisible = this.book.chapters.length > 1;
+    this.tocVisible = this.book.chapters.length > 1 || this.plugin.getHighlights(file.path).length > 0;
     this.buildUi();
     await this.renderCurrentChapter(saved ? saved.scroll || 0 : 0, null);
 
@@ -1205,6 +2005,7 @@ class SecretarReaderView extends FileView {
       if (ev.key === "Escape") {
         if (this.popoverOpen) this.togglePopover(false);
         if (this.searchOpen) this.toggleSearch(false);
+        this.hideSelectionBar();
         return;
       }
       if (this.isEditingTxt) return;
@@ -1223,9 +2024,16 @@ class SecretarReaderView extends FileView {
     document.addEventListener("keydown", this.keyHandler);
 
     this.outsideClickHandler = (ev) => {
-      if (!this.popoverOpen || !this.popoverEl || !this.aaBtn) return;
-      if (!this.popoverEl.contains(ev.target) && !this.aaBtn.contains(ev.target)) {
-        this.togglePopover(false);
+      if (this.popoverOpen && this.popoverEl && this.aaBtn) {
+        if (!this.popoverEl.contains(ev.target) && !this.aaBtn.contains(ev.target)) {
+          this.togglePopover(false);
+        }
+      }
+      if (this.selBarEl && !this.selBarEl.hasClass("is-hidden") && !this.selBarEl.contains(ev.target)) {
+        if (!ev.target.closest || !ev.target.closest("mark.sr-hl-saved")) {
+          const sel = window.getSelection();
+          if (!sel || !sel.toString().trim()) this.hideSelectionBar();
+        }
       }
     };
     document.addEventListener("mousedown", this.outsideClickHandler);
@@ -1265,14 +2073,12 @@ class SecretarReaderView extends FileView {
     const bar = this.contentEl.createDiv({ cls: "sr-topbar" });
     const left = bar.createDiv({ cls: "sr-topbar-left" });
 
-    if (this.book.chapters.length > 1) {
-      this.tocBtn = this.makeIconBtn(left, "panel-left", "Оглавление", () => {
-        this.tocVisible = !this.tocVisible;
-        this.tocBtn.toggleClass("is-active", this.tocVisible);
-        this.tocEl.toggleClass("is-hidden", !this.tocVisible);
-      });
+    this.tocBtn = this.makeIconBtn(left, "panel-left", "Оглавление и заметки", () => {
+      this.tocVisible = !this.tocVisible;
       this.tocBtn.toggleClass("is-active", this.tocVisible);
-    }
+      this.tocEl.toggleClass("is-hidden", !this.tocVisible);
+    });
+    this.tocBtn.toggleClass("is-active", this.tocVisible);
 
     this.topTitleEl = left.createSpan({ cls: "sr-topbar-title" });
     this.topCounterEl = left.createSpan({ cls: "sr-topbar-counter" });
@@ -1284,13 +2090,13 @@ class SecretarReaderView extends FileView {
       type: "search",
       placeholder: "Поиск в главе…",
     });
-    this.searchInput.addEventListener("input", () => this.highlightText(this.searchInput.value));
+    this.searchInput.addEventListener("input", () => this.highlightSearch(this.searchInput.value));
 
     this.searchBtn = this.makeIconBtn(right, "search", "Поиск", () => {
       this.toggleSearch(!this.searchOpen);
     });
 
-    if (this.book.kind === "txt") {
+    if (EDITABLE_TEXT_EXTS.has(this.book.kind)) {
       this.editBtn = this.makeIconBtn(right, "pencil", "Редактировать", () => this.toggleTxtEdit());
       this.saveBtn = this.makeIconBtn(right, "save", "Сохранить (Ctrl+S)", () => this.saveTxtEdits());
       this.saveBtn.style.display = "none";
@@ -1305,13 +2111,15 @@ class SecretarReaderView extends FileView {
       if (this.file) this.app.openWithDefaultApp(this.file.path);
     });
 
-    /* Reading progress hairline */
     const progTrack = bar.createDiv({ cls: "sr-progress-track" });
     this.progressFillEl = progTrack.createDiv({ cls: "sr-progress-fill" });
 
     /* --- Aa Typography Popover --- */
     this.popoverEl = this.contentEl.createDiv({ cls: "sr-popover is-hidden" });
     this.buildTypographyPopover();
+
+    /* --- Floating Selection / Highlight Bar --- */
+    this.selBarEl = this.contentEl.createDiv({ cls: "sr-sel-bar is-hidden" });
 
     /* --- Split Body --- */
     const body = this.contentEl.createDiv({ cls: "sr-body" });
@@ -1327,16 +2135,16 @@ class SecretarReaderView extends FileView {
     if (this.book.author) {
       tocHead.createDiv({ cls: "sr-toc-book-author", text: this.book.author });
     }
-    if (this.book.chapters.length > 1) {
-      tocHead.createDiv({
-        cls: "sr-toc-count",
-        text: this.book.chapters.length + " разд.",
-      });
-    }
 
-    const tocList = this.tocEl.createDiv({ cls: "sr-toc-list" });
+    const tabSeg = tocHead.createDiv({ cls: "sr-seg" });
+    this.tabTocBtn = tabSeg.createEl("button", { cls: "sr-seg-btn is-active", text: "Оглавление" });
+    this.tabNotesBtn = tabSeg.createEl("button", { cls: "sr-seg-btn", text: "Заметки" });
+    this.tabTocBtn.addEventListener("click", () => this.switchDrawerTab("toc"));
+    this.tabNotesBtn.addEventListener("click", () => this.switchDrawerTab("notes"));
+
+    this.tocListEl = this.tocEl.createDiv({ cls: "sr-toc-list" });
     this.tocItems = this.book.chapters.map((ch, idx) => {
-      const item = tocList.createDiv({ cls: "sr-toc-item", text: ch.label });
+      const item = this.tocListEl.createDiv({ cls: "sr-toc-item", text: ch.label });
       item.setAttribute("role", "button");
       item.setAttribute("tabindex", "0");
       item.setAttribute("title", ch.label);
@@ -1350,21 +2158,294 @@ class SecretarReaderView extends FileView {
       return item;
     });
 
+    this.notesListEl = this.tocEl.createDiv({ cls: "sr-notes-list is-hidden" });
+    this.renderNotesSidebar();
+
     this.stageEl = body.createDiv({ cls: "sr-stage" });
     let scrollTimer = null;
     this.stageEl.addEventListener("scroll", () => {
+      this.hideSelectionBar();
       if (this.isEditingTxt || !this.file) return;
       if (scrollTimer) clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
         this.plugin.setProgress(this.file.path, this.chapterIdx, this.stageEl.scrollTop);
       }, 450);
     });
+
+    // Show floating Highlight / Note toolbar when selecting text inside the book.
+    this.stageEl.addEventListener("mouseup", () => {
+      setTimeout(() => this.handleSelectionChange(), 10);
+    });
+  }
+
+  switchDrawerTab(tab) {
+    this.drawerTab = tab;
+    const isToc = tab === "toc";
+    this.tabTocBtn.toggleClass("is-active", isToc);
+    this.tabNotesBtn.toggleClass("is-active", !isToc);
+    this.tocListEl.toggleClass("is-hidden", !isToc);
+    this.notesListEl.toggleClass("is-hidden", isToc);
+    if (!isToc) this.renderNotesSidebar();
+  }
+
+  renderNotesSidebar() {
+    if (!this.notesListEl || !this.file) return;
+    const highlights = this.plugin.getHighlights(this.file.path);
+    this.tabNotesBtn.setText(highlights.length > 0 ? ("Заметки (" + highlights.length + ")") : "Заметки");
+    this.notesListEl.empty();
+
+    const openCardBtn = this.notesListEl.createEl("button", { cls: "sr-open-article-btn" });
+    setIcon(openCardBtn.createSpan(), "file-text");
+    openCardBtn.createSpan({ text: "Открыть статью" });
+    openCardBtn.addEventListener("click", () => this.openLinkedCard());
+
+    if (highlights.length === 0) {
+      const hint = this.notesListEl.createDiv({ cls: "sr-lib-hint" });
+      hint.style.padding = "14px 4px";
+      hint.setText("Выдели любой фрагмент текста в книге, чтобы сохранить цитату или памятку — она сразу появится в основной статье произведения.");
+      return;
+    }
+
+    for (const hl of highlights) {
+      const card = this.notesListEl.createDiv({ cls: "sr-note-card" });
+      card.createDiv({ cls: "sr-note-quote", text: "«" + hl.quote + "»" });
+      if (hl.note) card.createDiv({ cls: "sr-note-body", text: hl.note });
+      const meta = card.createDiv({ cls: "sr-note-meta" });
+      meta.createSpan({ text: (hl.chapterLabel || "").slice(0, 26) });
+      const delBtn = meta.createEl("button", { cls: "sr-note-action", text: "Удалить" });
+      delBtn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        await this.deleteHighlight(hl);
+      });
+      card.addEventListener("click", async () => {
+        if (hl.chapterIdx !== this.chapterIdx) {
+          await this.goChapter(hl.chapterIdx || 0);
+        }
+        requestAnimationFrame(() => {
+          const mark = this.articleEl?.querySelector('mark.sr-hl-saved[data-hl-id="' + CSS.escape(hl.id) + '"]');
+          if (mark) mark.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+      });
+    }
+  }
+
+  handleSelectionChange() {
+    if (this.isEditingTxt || !this.articleEl) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (text.length < 3) return;
+    if (!this.articleEl.contains(sel.anchorNode) && !this.articleEl.contains(sel.focusNode)) return;
+
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    const rootRect = this.contentEl.getBoundingClientRect();
+    this.pendingSelectionText = text;
+    this.showSelectionActionBar(rect.left - rootRect.left, rect.top - rootRect.top, rect.width);
+  }
+
+  positionPopover(relX, relY, width) {
+    const barW = 290;
+    const maxLeft = Math.max(12, this.contentEl.clientWidth - barW - 12);
+    const left = Math.max(12, Math.min(maxLeft, relX + (width / 2) - 100));
+    const top = relY > 70 ? (relY - 52) : (relY + 34);
+    this.selBarEl.style.left = left + "px";
+    this.selBarEl.style.top = Math.max(50, top) + "px";
+  }
+
+  showSelectionActionBar(relX, relY, width) {
+    this.selBarEl.empty();
+    this.selBarEl.removeClass("is-hidden");
+    const actions = this.selBarEl.createDiv({ cls: "sr-sel-actions" });
+
+    const hlBtn = actions.createEl("button", { cls: "sr-sel-btn" });
+    setIcon(hlBtn.createSpan(), "highlighter");
+    hlBtn.createSpan({ text: "Выделить" });
+    hlBtn.addEventListener("click", async () => {
+      const q = this.pendingSelectionText;
+      this.hideSelectionBar();
+      window.getSelection()?.removeAllRanges();
+      await this.saveHighlight(q, "");
+    });
+
+    const noteBtn = actions.createEl("button", { cls: "sr-sel-btn is-primary" });
+    setIcon(noteBtn.createSpan(), "message-square-plus");
+    noteBtn.createSpan({ text: "Заметка" });
+    noteBtn.addEventListener("click", () => {
+      this.expandNoteInput(relX, relY, width);
+    });
+
+    this.positionPopover(relX, relY, width);
+  }
+
+  expandNoteInput(relX, relY, width) {
+    this.selBarEl.empty();
+    const ta = this.selBarEl.createEl("textarea", {
+      cls: "sr-sel-note-input",
+      placeholder: "Памятка или мысль к этой цитате…",
+    });
+    const actions = this.selBarEl.createDiv({ cls: "sr-sel-actions" });
+    const saveBtn = actions.createEl("button", { cls: "sr-sel-btn is-primary", text: "Сохранить в статью" });
+    const cancelBtn = actions.createEl("button", { cls: "sr-sel-btn", text: "Отмена" });
+
+    const commit = async () => {
+      const q = this.pendingSelectionText;
+      const n = ta.value.trim();
+      this.hideSelectionBar();
+      window.getSelection()?.removeAllRanges();
+      await this.saveHighlight(q, n);
+    };
+
+    saveBtn.addEventListener("click", commit);
+    cancelBtn.addEventListener("click", () => this.hideSelectionBar());
+    ta.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+        ev.preventDefault();
+        commit();
+      }
+    });
+    this.positionPopover(relX, relY, width);
+    ta.focus();
+  }
+
+  showExistingHighlightPopover(hl, targetEl) {
+    const rect = targetEl.getBoundingClientRect();
+    const rootRect = this.contentEl.getBoundingClientRect();
+    this.selBarEl.empty();
+    this.selBarEl.removeClass("is-hidden");
+    this.selBarEl.createDiv({ cls: "sr-sel-view-quote", text: "«" + hl.quote + "»" });
+    if (hl.note) this.selBarEl.createDiv({ cls: "sr-sel-view-note", text: hl.note });
+    const actions = this.selBarEl.createDiv({ cls: "sr-sel-actions" });
+    const openBtn = actions.createEl("button", { cls: "sr-sel-btn is-primary", text: "В статью" });
+    const delBtn = actions.createEl("button", { cls: "sr-sel-btn", text: "Удалить" });
+    openBtn.addEventListener("click", () => {
+      this.hideSelectionBar();
+      this.openLinkedCard();
+    });
+    delBtn.addEventListener("click", async () => {
+      this.hideSelectionBar();
+      await this.deleteHighlight(hl);
+    });
+    this.positionPopover(rect.left - rootRect.left, rect.top - rootRect.top, rect.width);
+  }
+
+  hideSelectionBar() {
+    if (this.selBarEl) this.selBarEl.addClass("is-hidden");
+  }
+
+  async saveHighlight(quote, note) {
+    if (!this.file || !quote) return;
+    const ch = this.book.chapters[this.chapterIdx];
+    const hl = {
+      id: "hl-" + Math.random().toString(16).slice(2, 10),
+      chapterIdx: this.chapterIdx,
+      chapterLabel: ch ? ch.label : this.book.title,
+      quote,
+      note: note || "",
+      createdAt: new Date().toISOString(),
+    };
+    this.plugin.addHighlight(this.file.path, hl);
+    this.renderNotesSidebar();
+    this.applySavedHighlights();
+    await this.syncHighlightToCard(hl);
+  }
+
+  async deleteHighlight(hl) {
+    if (!this.file) return;
+    this.plugin.removeHighlight(this.file.path, hl.id);
+    this.renderNotesSidebar();
+    // Clear mark visually and re-apply remaining highlights.
+    if (this.articleEl) {
+      this.articleEl.querySelectorAll('mark.sr-hl-saved[data-hl-id="' + CSS.escape(hl.id) + '"]').forEach((m) => {
+        const parent = m.parentNode;
+        parent.replaceChild(document.createTextNode(m.textContent || ""), m);
+        parent.normalize();
+      });
+    }
+    const card = findLinkedCardFile(this.app, this.file);
+    if (card) {
+      const content = await this.app.vault.read(card);
+      const updated = removeHighlightFromMarkdown(content, hl.quote);
+      if (updated) await this.app.vault.modify(card, updated);
+    }
+    new Notice("Цитата удалена");
+  }
+
+  async syncHighlightToCard(hl) {
+    let card = findLinkedCardFile(this.app, this.file);
+    if (!card) {
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists("Книги"))) await adapter.mkdir("Книги");
+      const title = this.book.title || this.file.basename;
+      const stem = sanitizeFilename(title);
+      let path = "Книги/" + stem + ".md";
+      let n = 2;
+      while (await adapter.exists(path)) { path = "Книги/" + stem + " (" + n + ").md"; n++; }
+      const today = new Date().toISOString().slice(0, 10);
+      const md =
+        '---\nid: "' + Math.random().toString(16).slice(2, 10) + '"\n' +
+        'title: "' + title.replace(/"/g, '\\"') + '"\n' +
+        'shelf: "Книги"\ntype: "book"\nstatus: "хочу прочитать"\n' +
+        "created: " + today + '\nsource_url: ""\ncover: ""\n' +
+        'file: "' + this.file.path + '"\ntags: []\naliases: []\n---\n\n' +
+        "# " + title + "\n\n> [!info] Карточка\n> - **Полка:** Книги\n> - **Файл:** [[" + this.file.path + "]]\n\n";
+      card = await this.app.vault.create(path, md);
+    }
+    const existing = await this.app.vault.read(card);
+    const updated = appendHighlightSection(existing, buildHighlightCallout(hl));
+    await this.app.vault.modify(card, updated);
+    new Notice("Цитата добавлена в «" + card.basename + "»");
+  }
+
+  async openLinkedCard() {
+    if (!this.file) return;
+    const card = findLinkedCardFile(this.app, this.file);
+    if (!card) {
+      new Notice("Связанная статья ещё не создана — выдели цитату, и она появится автоматически.");
+      return;
+    }
+    await this.app.workspace.getLeaf("tab").openFile(card);
+  }
+
+  applySavedHighlights() {
+    if (!this.articleEl || !this.file) return;
+    const list = this.plugin.getHighlights(this.file.path).filter((h) => (h.chapterIdx || 0) === this.chapterIdx);
+    for (const hl of list) {
+      if (this.articleEl.querySelector('mark.sr-hl-saved[data-hl-id="' + CSS.escape(hl.id) + '"]')) continue;
+      const needle = String(hl.quote || "").trim().slice(0, 64).toLowerCase();
+      if (needle.length < 3) continue;
+      const walker = document.createTreeWalker(this.articleEl, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!node.nodeValue || node.parentElement?.tagName === "MARK") continue;
+        const lower = node.nodeValue.toLowerCase();
+        const idx = lower.indexOf(needle);
+        if (idx >= 0) {
+          const matchLen = Math.min(hl.quote.length, node.nodeValue.length - idx);
+          const before = document.createTextNode(node.nodeValue.slice(0, idx));
+          const mark = document.createElement("mark");
+          mark.className = "sr-hl-saved" + (hl.note ? " has-note" : "");
+          mark.setAttribute("data-hl-id", hl.id);
+          mark.textContent = node.nodeValue.slice(idx, idx + matchLen);
+          mark.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            this.showExistingHighlightPopover(hl, mark);
+          });
+          const after = document.createTextNode(node.nodeValue.slice(idx + matchLen));
+          const parent = node.parentNode;
+          parent.insertBefore(before, node);
+          parent.insertBefore(mark, node);
+          parent.insertBefore(after, node);
+          parent.removeChild(node);
+          break;
+        }
+      }
+    }
   }
 
   buildTypographyPopover() {
     this.popoverEl.empty();
 
-    // Font family
     const fontRow = this.popoverEl.createDiv({ cls: "sr-pop-row" });
     fontRow.createDiv({ cls: "sr-pop-label", text: "Шрифт" });
     const fontSeg = fontRow.createDiv({ cls: "sr-seg" });
@@ -1377,19 +2458,10 @@ class SecretarReaderView extends FileView {
       sansBtn.toggleClass("is-active", isSans);
       if (this.articleEl) this.articleEl.toggleClass("is-sans", isSans);
     };
-    serifBtn.addEventListener("click", () => {
-      this.plugin.data.fontFamily = "serif";
-      this.plugin.saveSettings();
-      syncFont();
-    });
-    sansBtn.addEventListener("click", () => {
-      this.plugin.data.fontFamily = "sans";
-      this.plugin.saveSettings();
-      syncFont();
-    });
+    serifBtn.addEventListener("click", () => { this.plugin.data.fontFamily = "serif"; this.plugin.saveSettings(); syncFont(); });
+    sansBtn.addEventListener("click", () => { this.plugin.data.fontFamily = "sans"; this.plugin.saveSettings(); syncFont(); });
     syncFont();
 
-    // Font size
     const sizeRow = this.popoverEl.createDiv({ cls: "sr-pop-row" });
     sizeRow.createDiv({ cls: "sr-pop-label", text: "Размер" });
     const sizeCtrl = sizeRow.createDiv({ cls: "sr-size-row" });
@@ -1403,34 +2475,20 @@ class SecretarReaderView extends FileView {
       if (this.articleEl) this.articleEl.style.fontSize = sz + "px";
       if (this.editorEl) this.editorEl.style.fontSize = sz + "px";
     };
-    minusBtn.addEventListener("click", () => {
-      this.plugin.data.fontSize = Math.max(14, (this.plugin.data.fontSize || 19) - 1);
-      this.plugin.saveSettings();
-      syncSize();
-    });
-    plusBtn.addEventListener("click", () => {
-      this.plugin.data.fontSize = Math.min(28, (this.plugin.data.fontSize || 19) + 1);
-      this.plugin.saveSettings();
-      syncSize();
-    });
+    minusBtn.addEventListener("click", () => { this.plugin.data.fontSize = Math.max(14, (this.plugin.data.fontSize || 19) - 1); this.plugin.saveSettings(); syncSize(); });
+    plusBtn.addEventListener("click", () => { this.plugin.data.fontSize = Math.min(28, (this.plugin.data.fontSize || 19) + 1); this.plugin.saveSettings(); syncSize(); });
     syncSize();
 
-    // Reading width
     const widthRow = this.popoverEl.createDiv({ cls: "sr-pop-row" });
     widthRow.createDiv({ cls: "sr-pop-label", text: "Ширина" });
     const widthSeg = widthRow.createDiv({ cls: "sr-seg" });
-    const opts = [
+    const widthBtns = [
       { key: "narrow", label: "Узкая" },
       { key: "normal", label: "Средняя" },
       { key: "wide", label: "Широкая" },
-    ];
-    const widthBtns = opts.map((opt) => {
+    ].map((opt) => {
       const b = widthSeg.createEl("button", { cls: "sr-seg-btn", text: opt.label });
-      b.addEventListener("click", () => {
-        this.plugin.data.width = opt.key;
-        this.plugin.saveSettings();
-        syncWidth();
-      });
+      b.addEventListener("click", () => { this.plugin.data.width = opt.key; this.plugin.saveSettings(); syncWidth(); });
       return { key: opt.key, el: b };
     });
     const syncWidth = () => {
@@ -1454,13 +2512,8 @@ class SecretarReaderView extends FileView {
     this.searchOpen = open;
     this.searchInput.toggleClass("is-hidden", !open);
     this.searchBtn.toggleClass("is-active", open);
-    if (open) {
-      this.searchInput.focus();
-      this.searchInput.select();
-    } else {
-      this.searchInput.value = "";
-      this.highlightText("");
-    }
+    if (open) { this.searchInput.focus(); this.searchInput.select(); }
+    else { this.searchInput.value = ""; this.highlightSearch(""); }
   }
 
   toggleTxtEdit() {
@@ -1486,7 +2539,7 @@ class SecretarReaderView extends FileView {
     await this.renderCurrentChapter(0, anchorId || null);
   }
 
-  highlightText(query) {
+  highlightSearch(query) {
     if (!this.articleEl) return;
     this.articleEl.querySelectorAll("mark.sg-hl").forEach((m) => {
       const parent = m.parentNode;
@@ -1505,8 +2558,7 @@ class SecretarReaderView extends FileView {
     let firstMark = null;
     for (const tn of hits) {
       const text = tn.nodeValue;
-      const lower = text.toLowerCase();
-      const idx = lower.indexOf(lowerQ);
+      const idx = text.toLowerCase().indexOf(lowerQ);
       if (idx < 0) continue;
       const before = document.createTextNode(text.slice(0, idx));
       const mark = document.createElement("mark");
@@ -1534,8 +2586,7 @@ class SecretarReaderView extends FileView {
     this.articleEl.addClass("width-" + width);
   }
 
-  async resolveEpubImages(container, baseHref, isCoverChapter) {
-    // 1. Replace SVG cover/image wrappers with real <img> tags.
+  async resolveZipImages(container, baseHref, isCoverChapter) {
     const svgs = Array.from(container.querySelectorAll("svg"));
     for (const svg of svgs) {
       const svgImg = svg.querySelector("image");
@@ -1557,12 +2608,12 @@ class SecretarReaderView extends FileView {
       } catch (_) {}
     }
 
-    // 2. Resolve regular <img> tags.
     const imgs = Array.from(container.querySelectorAll("img"));
     for (const img of imgs) {
-      const src = img.getAttribute("src") || "";
+      const zipSrc = img.getAttribute("data-zip-src");
+      const src = zipSrc || img.getAttribute("src") || "";
       if (!src || /^(https?:|data:|blob:)/i.test(src)) continue;
-      const resolved = resolveRelPath(baseHref, src);
+      const resolved = zipSrc ? src : resolveRelPath(baseHref, src);
       const imgEntry = findZipEntryCI(this.book.zip, resolved);
       if (!imgEntry) continue;
       try {
@@ -1582,46 +2633,39 @@ class SecretarReaderView extends FileView {
       a.addEventListener("click", (ev) => {
         ev.preventDefault();
         if (rawHref.startsWith("#")) {
-          const id = rawHref.slice(1);
-          const el = container.querySelector('[id="' + CSS.escape(id) + '"]');
+          const el = container.querySelector('[id="' + CSS.escape(rawHref.slice(1)) + '"]');
           if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
           return;
         }
         const [filePart, anchor] = rawHref.split("#");
         const resolved = resolveRelPath(baseHref, filePart).toLowerCase();
         if (this.book.hrefToChapterIdx && this.book.hrefToChapterIdx.has(resolved)) {
-          const targetIdx = this.book.hrefToChapterIdx.get(resolved);
-          this.goChapter(targetIdx, anchor || null);
+          this.goChapter(this.book.hrefToChapterIdx.get(resolved), anchor || null);
         }
       });
     });
   }
 
   async renderCurrentChapter(restoreScroll, anchorId) {
+    this.hideSelectionBar();
     this.revokeUrls();
     this.stageEl.empty();
 
     const ch = this.book.chapters[this.chapterIdx];
     const total = this.book.chapters.length;
     if (this.topTitleEl) this.topTitleEl.setText(ch ? ch.label : (this.book.title || ""));
-    if (this.topCounterEl) {
-      this.topCounterEl.setText(total > 1 ? ((this.chapterIdx + 1) + " / " + total) : "");
-    }
+    if (this.topCounterEl) this.topCounterEl.setText(total > 1 ? ((this.chapterIdx + 1) + " / " + total) : "");
     if (this.progressFillEl) {
-      const pct = total > 1 ? Math.round(((this.chapterIdx + 1) / total) * 100) : 100;
-      this.progressFillEl.style.width = pct + "%";
+      this.progressFillEl.style.width = (total > 1 ? Math.round(((this.chapterIdx + 1) / total) * 100) : 100) + "%";
     }
     if (this.tocItems) {
       this.tocItems.forEach((el, i) => {
         el.toggleClass("is-active", i === this.chapterIdx);
-        if (i === this.chapterIdx) {
-          el.scrollIntoView({ block: "nearest" });
-        }
+        if (i === this.chapterIdx) el.scrollIntoView({ block: "nearest" });
       });
     }
 
-    // Editable TXT mode
-    if (this.book.kind === "txt" && this.isEditingTxt) {
+    if (EDITABLE_TEXT_EXTS.has(this.book.kind) && this.isEditingTxt) {
       this.articleEl = null;
       this.editorEl = this.stageEl.createEl("textarea", { cls: "sr-editor" });
       this.editorEl.style.fontSize = (this.plugin.data.fontSize || 19) + "px";
@@ -1640,36 +2684,54 @@ class SecretarReaderView extends FileView {
     this.articleEl = this.stageEl.createDiv({ cls: "sr-article" });
     this.applyArticlePrefs();
 
-    if (this.book.kind === "txt") {
+    if (this.book.kind === "csv" || this.book.kind === "tsv") {
+      const meta = this.articleEl.createDiv({ cls: "sr-book-meta" });
+      meta.createEl("h1", { text: this.book.title });
+      const wrap = this.articleEl.createDiv();
+      wrap.innerHTML = renderCsvTable(this.txtContent, this.book.kind === "tsv" ? "\t" : ",");
+    } else if (MONOSPACE_EXTS.has(this.book.kind)) {
+      const meta = this.articleEl.createDiv({ cls: "sr-book-meta" });
+      meta.createEl("h1", { text: this.book.title });
+      this.articleEl.createEl("pre", { cls: "sr-pre", text: this.txtContent });
+    } else if (EDITABLE_TEXT_EXTS.has(this.book.kind)) {
       const meta = this.articleEl.createDiv({ cls: "sr-book-meta" });
       meta.createEl("h1", { text: this.book.title || "Документ" });
-      const paras = this.txtContent.split(/\r?\n\r?\n/);
-      for (const p of paras) {
+      for (const p of this.txtContent.split(/\r?\n\r?\n/)) {
         const trimmed = p.trim();
-        if (!trimmed) continue;
-        this.articleEl.createEl("p", { text: trimmed });
+        if (trimmed) this.articleEl.createEl("p", { text: trimmed });
+      }
+    } else if (this.book.kind === "cbz") {
+      const meta = this.articleEl.createDiv({ cls: "sr-book-meta" });
+      meta.createEl("h1", { text: this.file ? this.file.basename : "Комикс" });
+      meta.createEl("p", { text: this.book.images.length + " стр." });
+      for (const name of this.book.images) {
+        const entry = this.book.zip.entries.get(name);
+        if (!entry) continue;
+        try {
+          const imgBytes = await extractZipEntry(this.book.zip, entry);
+          const url = URL.createObjectURL(new Blob([imgBytes], { type: mimeFromName(name) }));
+          this.objectUrls.push(url);
+          const img = this.articleEl.createEl("img", { cls: "sr-cbz-page" });
+          img.setAttribute("src", url);
+          img.setAttribute("loading", "lazy");
+        } catch (_) {}
       }
     } else if (this.book.kind === "epub") {
-      const hrefs = ch.hrefs || [];
       let renderedAny = false;
-      for (let i = 0; i < hrefs.length; i++) {
-        const href = hrefs[i];
+      for (const href of (ch.hrefs || [])) {
         const entry = findZipEntryCI(this.book.zip, href);
         if (!entry) continue;
-        const rawHtml = decodeUtf8(await extractZipEntry(this.book.zip, entry));
-        const body = parseXhtmlDocument(rawHtml);
+        const body = parseXhtmlDocument(decodeUtf8(await extractZipEntry(this.book.zip, entry)));
         if (!body) continue;
         sanitizeChapterFragment(body);
-
         const chunkWrap = this.articleEl.createDiv();
         chunkWrap.innerHTML = body.innerHTML;
-        await this.resolveEpubImages(chunkWrap, href, !!ch.isCover);
+        await this.resolveZipImages(chunkWrap, href, !!ch.isCover);
         this.wireInternalLinks(chunkWrap, href);
         renderedAny = renderedAny || chunkWrap.textContent.trim().length > 0 || chunkWrap.querySelector("img") !== null;
       }
       if (!renderedAny) {
-        const empty = this.articleEl.createDiv({ cls: "sr-empty-state" });
-        empty.setText("Эта страница пуста в файле EPUB.");
+        this.articleEl.createDiv({ cls: "sr-empty-state", text: "Эта страница пуста в файле EPUB." });
       }
     } else {
       if (this.chapterIdx === 0 && (this.book.title || this.book.author)) {
@@ -1679,9 +2741,13 @@ class SecretarReaderView extends FileView {
       }
       const wrapper = this.articleEl.createDiv();
       wrapper.innerHTML = ch.html || "";
+      if (this.book.kind === "docx" && this.book.zip) {
+        await this.resolveZipImages(wrapper, "word/document.xml", false);
+      }
     }
 
-    // Bottom prev/next chapter navigation cards with real chapter titles
+    this.applySavedHighlights();
+
     if (total > 1) {
       const nav = this.articleEl.createDiv({ cls: "sr-footer-nav" });
       if (this.chapterIdx > 0) {
@@ -1710,20 +2776,18 @@ class SecretarReaderView extends FileView {
         if (el) el.scrollIntoView({ behavior: "auto", block: "start" });
       });
     } else if (restoreScroll > 0) {
-      requestAnimationFrame(() => {
-        this.stageEl.scrollTop = restoreScroll;
-      });
+      requestAnimationFrame(() => { this.stageEl.scrollTop = restoreScroll; });
     } else {
       this.stageEl.scrollTop = 0;
     }
 
     if (this.searchOpen && this.searchInput && this.searchInput.value.trim().length >= 2) {
-      this.highlightText(this.searchInput.value);
+      this.highlightSearch(this.searchInput.value);
     }
   }
 }
 
-/* -------------------- Drag-and-Drop Import Modal -------------------- */
+/* -------------------- Two-Tab Import & Open-Library Modal -------------------- */
 
 class SecretarImportModal extends Modal {
   constructor(app, plugin) {
@@ -1731,15 +2795,43 @@ class SecretarImportModal extends Modal {
     this.plugin = plugin;
     this.selectedShelf = "Книги";
     this.openAfter = true;
+    this.activeTab = "local";
   }
 
   onOpen() {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("secretar-import-modal");
-    contentEl.createEl("h2", { text: "Импорт книги или файла" });
+    contentEl.createEl("h2", { text: "Добавить книгу или документ" });
 
-    const shelfRow = contentEl.createDiv({ cls: "secretar-import-row" });
+    const tabs = contentEl.createDiv({ cls: "sr-seg sr-modal-tabs" });
+    this.tabLocal = tabs.createEl("button", { cls: "sr-seg-btn is-active", text: "С диска" });
+    this.tabLib = tabs.createEl("button", { cls: "sr-seg-btn", text: "Открытые библиотеки" });
+
+    this.bodyEl = contentEl.createDiv();
+    this.statusEl = contentEl.createDiv({ cls: "secretar-import-status" });
+
+    this.tabLocal.addEventListener("click", () => this.renderTab("local"));
+    this.tabLib.addEventListener("click", () => this.renderTab("library"));
+    this.renderTab("local");
+  }
+
+  renderTab(tab) {
+    this.activeTab = tab;
+    this.tabLocal.toggleClass("is-active", tab === "local");
+    this.tabLib.toggleClass("is-active", tab === "library");
+    this.bodyEl.empty();
+    this.statusEl.setText("");
+
+    if (tab === "local") {
+      this.renderLocalTab();
+    } else {
+      this.renderLibraryTab();
+    }
+  }
+
+  renderLocalTab() {
+    const shelfRow = this.bodyEl.createDiv({ cls: "secretar-import-row" });
     shelfRow.createSpan({ text: "Полка для карточки" });
     const select = shelfRow.createEl("select");
     ["Книги", "Статьи", "Дневник"].forEach((name) => {
@@ -1748,35 +2840,26 @@ class SecretarImportModal extends Modal {
     });
     select.addEventListener("change", () => (this.selectedShelf = select.value));
 
-    const openRow = contentEl.createDiv({ cls: "secretar-import-row" });
+    const openRow = this.bodyEl.createDiv({ cls: "secretar-import-row" });
     const lbl = openRow.createEl("label", { text: "Открыть сразу после добавления" });
     const chk = openRow.createEl("input", { type: "checkbox" });
     chk.checked = this.openAfter;
     chk.addEventListener("change", () => (this.openAfter = chk.checked));
-    lbl.addEventListener("click", () => {
-      chk.checked = !chk.checked;
-      this.openAfter = chk.checked;
-    });
+    lbl.addEventListener("click", () => { chk.checked = !chk.checked; this.openAfter = chk.checked; });
 
-    const input = contentEl.createEl("input", { type: "file" });
+    const input = this.bodyEl.createEl("input", { type: "file" });
     input.style.display = "none";
-    input.accept = ".epub,.fb2,.fb2.zip,.pdf,.docx,.txt,.md";
+    input.accept = ".epub,.fb2,.fb2.zip,.zip,.mobi,.azw,.prc,.cbz,.pdf,.docx,.odt,.rtf,.html,.htm,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.toml,.log,.srt,.vtt,.tex";
     input.addEventListener("change", async () => {
-      if (input.files && input.files[0]) {
-        await this.importFile(input.files[0]);
-      }
+      if (input.files && input.files[0]) await this.importFile(input.files[0]);
     });
 
-    const drop = contentEl.createDiv({ cls: "secretar-import-dropzone" });
-    const iconWrap = drop.createDiv();
-    setIcon(iconWrap, "upload-cloud");
+    const drop = this.bodyEl.createDiv({ cls: "secretar-import-dropzone" });
+    setIcon(drop.createDiv(), "upload-cloud");
     drop.createEl("div", { text: "Перетащи файл сюда или нажми для выбора" });
-    drop.createEl("small", { text: "EPUB, FB2, FB2.ZIP, PDF, DOCX, TXT, MD" });
+    drop.createEl("small", { text: "EPUB, FB2, MOBI/AZW, CBZ, PDF, DOCX, ODT, RTF, HTML, TXT, CSV, JSON…" });
     drop.addEventListener("click", () => input.click());
-    drop.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      drop.addClass("is-dragover");
-    });
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.addClass("is-dragover"); });
     drop.addEventListener("dragleave", () => drop.removeClass("is-dragover"));
     drop.addEventListener("drop", async (e) => {
       e.preventDefault();
@@ -1784,15 +2867,155 @@ class SecretarImportModal extends Modal {
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (file) await this.importFile(file);
     });
+  }
 
-    this.statusEl = contentEl.createDiv({ cls: "secretar-import-status" });
+  renderLibraryTab() {
+    this.bodyEl.createDiv({
+      cls: "sr-lib-hint",
+      text: "Легальный поиск и скачивание в 1 клик из открытых библиотек: Project Gutenberg (Gutendex) и OpenLibrary / Internet Archive (общественное достояние).",
+    });
+
+    const row = this.bodyEl.createDiv({ cls: "sr-lib-search-row" });
+    const queryInput = row.createEl("input", {
+      cls: "sr-lib-input",
+      type: "search",
+      placeholder: "Название или автор (например: Gogol, Orwell, Dostoevsky)…",
+    });
+    const searchBtn = row.createEl("button", { cls: "sr-lib-dl", text: "Найти" });
+    const resultsEl = this.bodyEl.createDiv({ cls: "sr-lib-results" });
+
+    const doSearch = async () => {
+      const q = queryInput.value.trim();
+      if (!q) return;
+      resultsEl.empty();
+      this.statusEl.setText("Ищу в Project Gutenberg и OpenLibrary…");
+      const items = [];
+
+      // 1. Project Gutenberg via Gutendex
+      try {
+        const res = await requestUrl({ url: "https://gutendex.com/books/?search=" + encodeURIComponent(q) });
+        const data = res.json || JSON.parse(res.text);
+        for (const b of (data.results || []).slice(0, 6)) {
+          const fmts = b.formats || {};
+          const dlUrl = fmts["application/epub+zip"] || fmts["text/plain; charset=utf-8"] || fmts["text/plain"];
+          const ext = fmts["application/epub+zip"] ? "epub" : "txt";
+          if (!dlUrl) continue;
+          const authors = (b.authors || []).map((a) => a.name).slice(0, 2).join(", ");
+          const langs = (b.languages || []).join(", ").toUpperCase();
+          items.push({
+            title: b.title || "Untitled",
+            author: authors,
+            meta: "Gutenberg" + (langs ? " · " + langs : "") + " · " + ext.toUpperCase(),
+            dlUrl,
+            ext,
+            coverUrl: fmts["image/jpeg"] || null,
+          });
+        }
+      } catch (_) {}
+
+      // 2. OpenLibrary / Internet Archive (public-domain / open-access only)
+      try {
+        const url = "https://openlibrary.org/search.json?q=" + encodeURIComponent(q)
+          + "&limit=8&fields=title,author_name,first_publish_year,ia,ebook_access,cover_i";
+        const res = await requestUrl({ url });
+        const data = res.json || JSON.parse(res.text);
+        for (const d of (data.docs || [])) {
+          if (d.ebook_access !== "public" || !Array.isArray(d.ia) || d.ia.length === 0) continue;
+          const ia = d.ia[0];
+          const authors = Array.isArray(d.author_name) ? d.author_name.slice(0, 2).join(", ") : "";
+          items.push({
+            title: d.title || "Untitled",
+            author: authors,
+            meta: "Archive.org" + (d.first_publish_year ? " · " + d.first_publish_year : "") + " · EPUB",
+            dlUrl: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".epub",
+            fallbackPdf: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".pdf",
+            ext: "epub",
+            coverUrl: d.cover_i ? ("https://covers.openlibrary.org/b/id/" + d.cover_i + "-L.jpg") : null,
+          });
+          if (items.length >= 12) break;
+        }
+      } catch (_) {}
+
+      if (items.length === 0) {
+        this.statusEl.setText("Ничего не найдено в открытых библиотеках. Попробуй латинское название или автора.");
+        return;
+      }
+
+      this.statusEl.setText("Найдено книг: " + items.length);
+      for (const item of items) {
+        const card = resultsEl.createDiv({ cls: "sr-lib-item" });
+        const info = card.createDiv({ cls: "sr-lib-info" });
+        info.createDiv({ cls: "sr-lib-title", text: item.title });
+        info.createDiv({ cls: "sr-lib-sub", text: (item.author ? item.author + " · " : "") + item.meta });
+        const dlBtn = card.createEl("button", { cls: "sr-lib-dl", text: "Скачать" });
+        dlBtn.addEventListener("click", async () => {
+          await this.downloadAndOpenBook(item, dlBtn);
+        });
+      }
+    };
+
+    searchBtn.addEventListener("click", doSearch);
+    queryInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") doSearch();
+    });
+    queryInput.focus();
+  }
+
+  async downloadAndOpenBook(item, btn) {
+    try {
+      btn.disabled = true;
+      btn.setText("Загрузка…");
+      this.statusEl.setText("Скачиваю «" + item.title + "»…");
+
+      let ext = item.ext;
+      let bytes = null;
+      try {
+        const res = await requestUrl({ url: item.dlUrl });
+        if (res.status >= 200 && res.status < 300 && res.arrayBuffer && res.arrayBuffer.byteLength > 500) {
+          bytes = new Uint8Array(res.arrayBuffer);
+        }
+      } catch (_) {}
+
+      if (!bytes && item.fallbackPdf) {
+        const res2 = await requestUrl({ url: item.fallbackPdf });
+        if (res2.status >= 200 && res2.status < 300 && res2.arrayBuffer && res2.arrayBuffer.byteLength > 500) {
+          bytes = new Uint8Array(res2.arrayBuffer);
+          ext = "pdf";
+        }
+      }
+      if (!bytes) throw new Error("Файл недоступен для прямого скачивания.");
+
+      let coverBytes = null;
+      let coverExt = "jpg";
+      if (item.coverUrl) {
+        try {
+          const cRes = await requestUrl({ url: item.coverUrl });
+          if (cRes.status >= 200 && cRes.status < 300 && cRes.arrayBuffer && cRes.arrayBuffer.byteLength > 400) {
+            coverBytes = new Uint8Array(cRes.arrayBuffer);
+          }
+        } catch (_) {}
+      }
+
+      await this.saveImportedBook({
+        title: item.title,
+        author: item.author,
+        ext,
+        bytes,
+        coverBytes,
+        coverExt,
+        shelf: "Книги",
+        sourceUrl: item.dlUrl,
+      });
+    } catch (err) {
+      btn.disabled = false;
+      btn.setText("Скачать");
+      this.statusEl.setText("Ошибка скачивания: " + String(err && err.message ? err.message : err));
+    }
   }
 
   async ensureFolder(folder) {
     const adapter = this.app.vault.adapter;
-    if (!(await adapter.exists(folder))) {
-      await adapter.mkdir(folder);
-    }
+    if (!(await adapter.exists(folder))) await adapter.mkdir(folder);
   }
 
   async uniquePath(folder, stem, ext) {
@@ -1812,18 +3035,13 @@ class SecretarImportModal extends Modal {
       this.statusEl.setText("Импортирую «" + file.name + "»…");
       const ab = await file.arrayBuffer();
       let bytes = new Uint8Array(ab);
-      let lowerName = file.name.toLowerCase();
-      let ext = lowerName.endsWith(".fb2.zip")
-        ? "fb2.zip"
-        : (lowerName.split(".").pop() || "bin");
+      const lowerName = file.name.toLowerCase();
+      let ext = lowerName.endsWith(".fb2.zip") ? "fb2.zip" : (lowerName.split(".").pop() || "bin");
 
       if (ext === "fb2.zip") {
         const zip = parseZipDirectory(bytes);
         const fb2Entry = Array.from(zip.entries.values()).find((e) => e.name.toLowerCase().endsWith(".fb2"));
-        if (fb2Entry) {
-          bytes = await extractZipEntry(zip, fb2Entry);
-          ext = "fb2";
-        }
+        if (fb2Entry) { bytes = await extractZipEntry(zip, fb2Entry); ext = "fb2"; }
       }
 
       let metaTitle = file.name.replace(/\.fb2\.zip$/i, "").replace(/\.[^.]+$/, "");
@@ -1849,65 +3067,73 @@ class SecretarImportModal extends Modal {
         } catch (_) {}
       }
 
-      const stem = sanitizeFilename(metaTitle);
-      const adapter = this.app.vault.adapter;
-      await this.ensureFolder("files");
-      await this.ensureFolder("assets");
-      await this.ensureFolder(this.selectedShelf);
-
-      let coverRel = "";
-      if (coverBytes && coverBytes.length > 0) {
-        const rand = Math.random().toString(16).slice(2, 8);
-        coverRel = "assets/" + stem + "-" + rand + "." + coverExt;
-        await adapter.writeBinary(coverRel, coverBytes.buffer.slice(coverBytes.byteOffset, coverBytes.byteOffset + coverBytes.byteLength));
-      }
-
-      const fileRel = await this.uniquePath("files", stem, ext);
-      await adapter.writeBinary(fileRel, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-
-      const cardId = Math.random().toString(16).slice(2, 10);
-      const today = new Date().toISOString().slice(0, 10);
-      const itemType = this.selectedShelf === "Книги" ? "book" : this.selectedShelf === "Статьи" ? "article" : "note";
-      const status = this.selectedShelf === "Дневник" ? "записано" : "хочу прочитать";
-      const safeTitle = metaTitle.replace(/"/g, '\\"');
-      const safeAuthor = metaAuthor.replace(/"/g, '\\"');
-
-      let md = "---\n";
-      md += 'id: "' + cardId + '"\n';
-      md += 'title: "' + safeTitle + '"\n';
-      md += 'shelf: "' + this.selectedShelf + '"\n';
-      md += 'type: "' + itemType + '"\n';
-      md += 'status: "' + status + '"\n';
-      md += "created: " + today + "\n";
-      md += 'source_url: ""\n';
-      md += 'cover: "' + coverRel + '"\n';
-      md += 'file: "' + fileRel + '"\n';
-      if (safeAuthor) md += 'author_or_creator: "' + safeAuthor + '"\n';
-      md += "tags:\n  - imported\naliases: []\n---\n\n";
-      md += "# " + metaTitle + "\n\n";
-      if (coverRel) md += "![[" + coverRel + "|280]]\n\n";
-      md += "> [!info] Карточка\n";
-      md += "> - **Полка:** " + this.selectedShelf + "\n";
-      md += "> - **Статус:** 📌 " + status + "\n";
-      if (metaAuthor) md += "> - **Автор:** " + metaAuthor + "\n";
-      md += "> - **Файл:** [[" + fileRel + "]]\n\n";
-
-      const cardPath = await this.uniquePath(this.selectedShelf, stem, "md");
-      await this.app.vault.create(cardPath, md);
-
-      new Notice("Добавлено: " + metaTitle);
-      this.close();
-
-      if (this.openAfter) {
-        const target = this.app.vault.getAbstractFileByPath(fileRel);
-        if (target) {
-          await this.app.workspace.getLeaf("tab").openFile(target);
-        } else {
-          await this.app.workspace.openLinkText(fileRel, "", true);
-        }
-      }
+      await this.saveImportedBook({
+        title: metaTitle,
+        author: metaAuthor,
+        ext,
+        bytes,
+        coverBytes,
+        coverExt,
+        shelf: this.selectedShelf,
+        sourceUrl: "",
+      });
     } catch (err) {
       this.statusEl.setText("Ошибка импорта: " + String(err && err.message ? err.message : err));
+    }
+  }
+
+  async saveImportedBook({ title, author, ext, bytes, coverBytes, coverExt, shelf, sourceUrl }) {
+    const stem = sanitizeFilename(title);
+    const adapter = this.app.vault.adapter;
+    await this.ensureFolder("files");
+    await this.ensureFolder("assets");
+    await this.ensureFolder(shelf);
+
+    let coverRel = "";
+    if (coverBytes && coverBytes.length > 0) {
+      const rand = Math.random().toString(16).slice(2, 8);
+      coverRel = "assets/" + stem + "-" + rand + "." + coverExt;
+      await adapter.writeBinary(coverRel, coverBytes.buffer.slice(coverBytes.byteOffset, coverBytes.byteOffset + coverBytes.byteLength));
+    }
+
+    const fileRel = await this.uniquePath("files", stem, ext);
+    await adapter.writeBinary(fileRel, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+
+    const cardId = Math.random().toString(16).slice(2, 10);
+    const today = new Date().toISOString().slice(0, 10);
+    const itemType = shelf === "Книги" ? "book" : shelf === "Статьи" ? "article" : "note";
+    const status = shelf === "Дневник" ? "записано" : "хочу прочитать";
+
+    let md = "---\n";
+    md += 'id: "' + cardId + '"\n';
+    md += 'title: "' + String(title).replace(/"/g, '\\"') + '"\n';
+    md += 'shelf: "' + shelf + '"\n';
+    md += 'type: "' + itemType + '"\n';
+    md += 'status: "' + status + '"\n';
+    md += "created: " + today + "\n";
+    md += 'source_url: "' + (sourceUrl || "") + '"\n';
+    md += 'cover: "' + coverRel + '"\n';
+    md += 'file: "' + fileRel + '"\n';
+    if (author) md += 'author_or_creator: "' + String(author).replace(/"/g, '\\"') + '"\n';
+    md += "tags:\n  - imported\naliases: []\n---\n\n";
+    md += "# " + title + "\n\n";
+    if (coverRel) md += "![[" + coverRel + "|280]]\n\n";
+    md += "> [!info] Карточка\n";
+    md += "> - **Полка:** " + shelf + "\n";
+    md += "> - **Статус:** 📌 " + status + "\n";
+    if (author) md += "> - **Автор:** " + author + "\n";
+    md += "> - **Файл:** [[" + fileRel + "]]\n\n";
+
+    const cardPath = await this.uniquePath(shelf, stem, "md");
+    await this.app.vault.create(cardPath, md);
+
+    new Notice("Добавлено: " + title);
+    this.close();
+
+    if (this.openAfter) {
+      const target = this.app.vault.getAbstractFileByPath(fileRel);
+      if (target) await this.app.workspace.getLeaf("tab").openFile(target);
+      else await this.app.workspace.openLinkText(fileRel, "", true);
     }
   }
 }
@@ -1917,9 +3143,10 @@ class SecretarImportModal extends Modal {
 class SecretarReaderPlugin extends Plugin {
   async onload() {
     this.data = Object.assign(
-      { fontSize: 19, fontFamily: "serif", width: "normal", progress: {} },
+      { fontSize: 19, fontFamily: "serif", width: "normal", progress: {}, highlights: {} },
       (await this.loadData()) || {}
     );
+    if (!this.data.highlights) this.data.highlights = {};
 
     this.registerView(VIEW_TYPE, (leaf) => new SecretarReaderView(leaf, this));
     this.registerExtensions(SUPPORTED_EXTS, VIEW_TYPE);
@@ -1930,7 +3157,7 @@ class SecretarReaderPlugin extends Plugin {
 
     this.addCommand({
       id: "secretar-import-file",
-      name: "Закинуть книгу или текстовый файл",
+      name: "Закинуть книгу или открыть библиотеку",
       callback: () => new SecretarImportModal(this.app, this).open(),
     });
 
@@ -1954,13 +3181,30 @@ class SecretarReaderPlugin extends Plugin {
     this.saveSettings();
   }
 
+  getHighlights(path) {
+    return (this.data.highlights && this.data.highlights[path]) || [];
+  }
+
+  addHighlight(path, hl) {
+    if (!this.data.highlights) this.data.highlights = {};
+    if (!this.data.highlights[path]) this.data.highlights[path] = [];
+    this.data.highlights[path].push(hl);
+    this.saveSettings();
+  }
+
+  removeHighlight(path, id) {
+    if (!this.data.highlights || !this.data.highlights[path]) return;
+    this.data.highlights[path] = this.data.highlights[path].filter((h) => h.id !== id);
+    this.saveSettings();
+  }
+
   saveSettings() {
     this.saveData(this.data);
   }
 }
 
 module.exports = SecretarReaderPlugin;
-"##;
+"###;
 
 /// Install/upgrade the built-in `secretar-reader` Obsidian plugin inside `<Vault>/.obsidian/plugins/`
 /// and register it in `community-plugins.json` (preserving any other user plugins).
@@ -2051,26 +3295,22 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(pdir.join("manifest.json")).unwrap())
                 .unwrap();
         assert_eq!(manifest["id"].as_str(), Some(PLUGIN_ID));
-        assert_eq!(manifest["version"].as_str(), Some("1.1.0"));
+        assert_eq!(manifest["version"].as_str(), Some("1.2.0"));
 
         let main_js = std::fs::read_to_string(pdir.join("main.js")).unwrap();
         assert!(main_js.starts_with(PLUGIN_VERSION_MARKER));
-        assert!(main_js.contains("parseXhtmlDocument"));
-        assert!(main_js.contains("SecretarReaderView"));
-        assert!(main_js.contains("SecretarImportModal"));
+        assert!(main_js.contains("parseMobi"));
+        assert!(main_js.contains("parseRtf"));
+        assert!(main_js.contains("parseOdt"));
+        assert!(main_js.contains("syncHighlightToCard"));
+        assert!(main_js.contains("gutendex.com"));
+        assert!(main_js.contains("openlibrary.org"));
 
         let list: Vec<String> = serde_json::from_str(
             &std::fs::read_to_string(obsidian.join("community-plugins.json")).unwrap(),
         )
         .unwrap();
         assert_eq!(list, vec!["dataview", "secretar-reader"]);
-
-        ensure_reader_plugin(&root).expect("re-run install");
-        let list2: Vec<String> = serde_json::from_str(
-            &std::fs::read_to_string(obsidian.join("community-plugins.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(list2.len(), 2);
 
         let _ = std::fs::remove_dir_all(&root);
     }

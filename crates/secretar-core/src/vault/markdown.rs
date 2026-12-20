@@ -88,6 +88,7 @@ pub struct CardRenderData {
     pub user_notes: String,
     pub tags: Vec<String>,
     pub aliases: Vec<String>,
+    pub highlights_markdown: String,
     pub related_links: Vec<String>,
     pub transcripts: Vec<String>,
     pub is_diary: bool,
@@ -112,6 +113,7 @@ pub struct ExistingCardData {
     pub aliases: Vec<String>,
     pub description_body: String,
     pub user_notes: String,
+    pub highlights_markdown: String,
     pub related_links: Vec<String>,
     pub transcripts: Vec<String>,
 }
@@ -277,6 +279,18 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
         out.push_str("\n\n");
     }
 
+    if !data.highlights_markdown.trim().is_empty() {
+        let heading = if is_en {
+            "## Highlights & Notes"
+        } else {
+            "## Цитаты и заметки"
+        };
+        out.push_str(heading);
+        out.push_str("\n\n");
+        out.push_str(data.highlights_markdown.trim());
+        out.push_str("\n\n");
+    }
+
     if !data.related_links.is_empty() {
         let heading = if is_en {
             "## Related Notes"
@@ -417,6 +431,10 @@ pub fn parse_existing_card_sections(markdown: &str) -> ExistingCardData {
         .or_else(|| extract_section(body, "## My Notes"))
         .or_else(|| extract_section(body, "## Заметка"))
         .or_else(|| extract_section(body, "## Note"))
+        .unwrap_or_default();
+
+    data.highlights_markdown = extract_section(body, "## Цитаты и заметки")
+        .or_else(|| extract_section(body, "## Highlights & Notes"))
         .unwrap_or_default();
 
     if let Some(rel_sec) = extract_section(body, "## Связанные заметки")
@@ -777,6 +795,7 @@ mod tests {
             user_notes: "Great noir.".into(),
             tags: vec!["noir".into()],
             aliases: vec!["LA Confidential".into()],
+            highlights_markdown: "> [!note] Chapter 1 · 2026-12-20\n> «Rollo Tomassi.»\n>\n> **Note:** Key motif.".into(),
             related_links: vec!["[[Книги/Джеймс Эллрой|Джеймс Эллрой]]".into()],
             transcripts: vec!["Rate LA Confidential 10".into()],
             is_diary: false,
@@ -787,12 +806,15 @@ mod tests {
         assert!(md.contains("> - **Rating:** ⭐️ 10 / 10"));
         assert!(md.contains("## Description"));
         assert!(md.contains("## My Notes"));
+        assert!(md.contains("## Highlights & Notes"));
+        assert!(md.contains("Rollo Tomassi."));
         assert!(md.contains("## Related Notes"));
         assert!(md.contains("> [!quote]- Original Transcript"));
 
         let parsed = parse_existing_card_sections(&md);
         assert_eq!(parsed.rating, Some(10.0));
         assert_eq!(parsed.user_notes, "Great noir.");
+        assert!(parsed.highlights_markdown.contains("Key motif."));
         assert_eq!(parsed.transcripts.len(), 1);
         assert_eq!(
             parsed.related_links,
