@@ -12,8 +12,18 @@ Secretar поддерживает подключение собственных 
 
 | Компонент | Где настраивается | Что поддерживает |
 |---|---|---|
-| **Telegram-бот (`secretar-bot` / `secretar-core`)** | `secretar.toml` → секции `[books]` и `[[books.sources]]` | Книги: **OPDS 1.2/2.0**, **Custom JSON API**, плюс встроенные Project Gutenberg и OpenLibrary / Internet Archive |
-| **Obsidian-плагин (`Secretar Reader v4`)** | Obsidian → **Настройки → Secretar Reader** (или кнопка **«Настроить API»** в окне импорта) | Книги: **OPDS 1.2/2.0**, **Custom JSON API**, Gutenberg, OpenLibrary. Видео: **Jellyfin / Emby**, **Plex**, **Custom JSON API** |
+| **Telegram-бот (`secretar-bot` / `secretar-core`)** | `secretar.toml` → секции `[books]` и `[[books.sources]]` | Книги: **OPDS 1.2/2.0**, **Custom JSON API**, плюс встроенные **Wikisource RU/EN**, **Internet Archive**, **Project Gutenberg**, **OpenLibrary** и **arXiv PDF** |
+| **Obsidian-плагин (`Secretar Reader v5`)** | Obsidian → **Настройки → Secretar Reader** (или кнопка **«Настроить API»** в окне импорта) | Книги: **OPDS 1.2/2.0**, **Custom JSON API**, **Wikisource**, **Internet Archive**, **Gutenberg**, **OpenLibrary**, **arXiv**. Видео: **Jellyfin / Emby**, **Plex**, **Custom JSON API** |
+
+### Встроенные легальные каталоги (работают из коробки)
+
+| Каталог | Флаг в `[books]` (`secretar.toml`) | Что внутри и формат |
+|---|---|---|
+| **Викитека / Wikisource (RU & EN)** | `enable_wikisource = true` | Классика и исторические тексты; автоматический выбор `ru`/`en` по кириллице, официальный экспорт в **EPUB** (`ws-export.wmcloud.org`) |
+| **Internet Archive (открытые издания)** | `enable_archive_org = true` | Открытые оцифрованные книги (`NOT access-restricted-item:true`) с точным подбором `.epub` / `.pdf` через `/metadata/{id}/files` |
+| **Project Gutenberg (Gutendex)** | `enable_gutenberg = true` | 70 000+ бесплатных книг общественного достояния (**EPUB** / **TXT**) |
+| **OpenLibrary (public domain)** | `enable_openlibrary = true` | Публично доступные издания (`ebook_access = "public"`) со ссылками на Archive.org (**EPUB** / **PDF**) |
+| **arXiv** | `enable_arxiv = true` | Научные статьи и учебные материалы по математике, физике, CS и ИИ (**PDF**) |
 
 Исходные реализации:
 - Ядро (Telegram-бот): [books.rs](../crates/secretar-core/src/books.rs), [config.rs](../crates/secretar-core/src/config.rs)
@@ -58,6 +68,9 @@ Secretar поддерживает подключение собственных 
 [books]
 enable_gutenberg = true
 enable_openlibrary = true
+enable_archive_org = true
+enable_wikisource = true
+enable_arxiv = true
 timeout_secs = 25
 max_download_mb = 50
 
@@ -240,6 +253,17 @@ enabled = true
   - Определяется автоматически по `Content-Type: ...json...` или начальному `{`.
   - Поддерживает переход по `links[rel="search"]` и парсит массив `publications` (`metadata`, `links`, `images`).
 - **Приоритет форматов:** `epub` (1) → `fb2` / `fb2.zip` (2) → `pdf` (3) → `mobi` / `azw` (4) → `cbz` (5) → `txt` (6).
+
+### Локальный OPDS-сервер (Calibre / Calibre-Web / Kavita / Komga)
+
+В Obsidian в **Настройки → Secretar Reader** доступна готовая кнопка **`+ Calibre-Web / Kavita / Komga (OPDS)`**. Типичные локальные адреса OPDS-лент:
+
+| Сервер | Стандартный URL OPDS-каталога |
+|---|---|
+| **Calibre Content Server** | `http://127.0.0.1:8080/opds` |
+| **Calibre-Web** | `http://127.0.0.1:8083/opds` |
+| **Kavita** | `http://127.0.0.1:5000/api/opds/<api-key>` |
+| **Komga** | `http://127.0.0.1:25600/opds/v1.2/catalog` |
 
 ---
 

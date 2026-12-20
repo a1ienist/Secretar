@@ -62,7 +62,7 @@ pub trait BookCatalog: Send + Sync {
 }
 
 /// Hybrid catalog combining user-configured OPDS/JSON sources with legal open-access catalogs
-/// (Project Gutenberg via Gutendex and OpenLibrary / Internet Archive public-domain works).
+/// (Project Gutenberg via Gutendex, Wikisource RU/EN EPUB, Internet Archive, OpenLibrary, and arXiv PDF).
 pub struct HybridBookCatalog {
     config: BooksConfig,
     client: Client,
@@ -393,6 +393,138 @@ impl HybridBookCatalog {
         Ok(items)
     }
 
+    async fn search_archive_org(&self, query: &str, limit: usize) -> CoreResult<Vec<BookCandidate>> {
+        let search_url = format!(
+            "https://archive.org/advancedsearch.php?q=mediatype:texts+AND+NOT+access-restricted-item:true+AND+format:EPUB+AND+({})&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&rows=5&output=json",
+            percent_encode(query.trim())
+        );
+        let resp = self.client.get(&search_url).send().await?;
+        if !resp.status().is_success() {
+            return Err(CoreError::Catalog(format!(
+                "Archive.org search returned HTTP {}",
+                resp.status()
+            )));
+        }
+        let data: Value = resp.json().await?;
+        let docs = data
+            .get("response")
+            .and_then(|r| r.get("docs"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        let cap = limit.min(3);
+        let mut items = Vec::new();
+        for doc in docs {
+            if items.len() >= cap {
+                break;
+            }
+            let Some(id) = doc
+                .get("identifier")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            else {
+                continue;
+            };
+            let id_enc = percent_encode(id);
+            let meta_url = format!("https://archive.org/metadata/{id_enc}/files");
+            let meta_resp = match self.client.get(&meta_url).send().await {
+                Ok(r) if r.status().is_success() => r,
+                _ => continue,
+            };
+            let meta_json: Value = match meta_resp.json().await {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let (epub_name, pdf_name) = pick_archive_files(&meta_json);
+            let (primary_name, primary_ext, fallback_name) = match (epub_name, pdf_name) {
+                (Some(e), p) => (e, "epub", p),
+                (None, Some(p)) => (p, "pdf", None),
+                (None, None) => continue,
+            };
+            let dl_url = format!(
+                "https://archive.org/download/{id_enc}/{}",
+                encode_path_segments(&primary_name)
+            );
+            let fallback_url = fallback_name.map(|f| {
+                format!(
+                    "https://archive.org/download/{id_enc}/{}",
+                    encode_path_segments(&f)
+                )
+            });
+            let title = doc
+                .get("title")
+                .and_then(|v| match v {
+                    Value::String(s) => Some(s.trim().to_string()),
+                    Value::Array(a) => a.first().and_then(Value::as_str).map(|s| s.trim().to_string()),
+                    _ => None,
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| id.to_string());
+            let author = match doc.get("creator") {
+                Some(Value::String(s)) => s.trim().to_string(),
+                Some(Value::Array(arr)) => arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                _ => String::new(),
+            };
+            let year = doc.get("year").and_then(|v| match v {
+                Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            });
+            items.push(BookCandidate {
+                title,
+                author,
+                format: primary_ext.to_string(),
+                source_name: "Archive.org".to_string(),
+                download_url: dl_url,
+                fallback_url,
+                cover_url: Some(format!("https://archive.org/services/img/{id_enc}")),
+                year,
+                auth_headers: Vec::new(),
+            });
+        }
+        Ok(items)
+    }
+
+    async fn search_wikisource(&self, query: &str, limit: usize) -> CoreResult<Vec<BookCandidate>> {
+        let lang_code = if has_cyrillic(query) { "ru" } else { "en" };
+        let url = format!(
+            "https://{lang_code}.wikisource.org/w/api.php?action=query&list=search&srsearch={}&srnamespace=0&srlimit=5&format=json",
+            percent_encode(query.trim())
+        );
+        let resp = self.client.get(&url).send().await?;
+        if !resp.status().is_success() {
+            return Err(CoreError::Catalog(format!(
+                "Wikisource returned HTTP {}",
+                resp.status()
+            )));
+        }
+        let data: Value = resp.json().await?;
+        Ok(parse_wikisource_hits(&data, lang_code, limit))
+    }
+
+    async fn search_arxiv(&self, query: &str, limit: usize) -> CoreResult<Vec<BookCandidate>> {
+        let max_results = limit.clamp(1, 5);
+        let url = format!(
+            "https://export.arxiv.org/api/query?search_query=all:{}&start=0&max_results={max_results}",
+            percent_encode(query.trim())
+        );
+        let resp = self.client.get(&url).send().await?;
+        if !resp.status().is_success() {
+            return Err(CoreError::Catalog(format!(
+                "arXiv returned HTTP {}",
+                resp.status()
+            )));
+        }
+        let xml = resp.text().await?;
+        Ok(parse_arxiv_atom(&xml, limit))
+    }
+
     async fn fetch_binary_book(
         &self,
         url: &str,
@@ -490,22 +622,50 @@ impl BookCatalog for HybridBookCatalog {
             }
         }
 
-        // 2. Built-in Project Gutenberg (Gutendex).
-        if self.config.enable_gutenberg {
-            match self.search_gutenberg(trimmed, limit).await {
-                Ok(found) => push_unique(found, &mut out, &mut seen),
-                Err(err) => warn!(error = %err, "Gutenberg book search failed"),
-            }
-            if out.len() >= limit {
-                return out;
-            }
-        }
+        // 2. Built-in legal open-access catalogs (capped per source for diversity).
+        let per_builtin = if limit <= 4 { 2 } else { 3 };
+        let order: &[&str] = if has_cyrillic(trimmed) {
+            &["wikisource", "archive_org", "gutenberg", "openlibrary", "arxiv"]
+        } else {
+            &["gutenberg", "archive_org", "wikisource", "openlibrary", "arxiv"]
+        };
 
-        // 3. Built-in OpenLibrary / Internet Archive (public domain only).
-        if self.config.enable_openlibrary {
-            match self.search_openlibrary(trimmed, limit).await {
-                Ok(found) => push_unique(found, &mut out, &mut seen),
-                Err(err) => warn!(error = %err, "OpenLibrary book search failed"),
+        for catalog in order {
+            if out.len() >= limit {
+                break;
+            }
+            match *catalog {
+                "wikisource" if self.config.enable_wikisource => {
+                    match self.search_wikisource(trimmed, per_builtin).await {
+                        Ok(found) => push_unique(found, &mut out, &mut seen),
+                        Err(err) => warn!(error = %err, "Wikisource book search failed"),
+                    }
+                }
+                "archive_org" if self.config.enable_archive_org => {
+                    match self.search_archive_org(trimmed, per_builtin).await {
+                        Ok(found) => push_unique(found, &mut out, &mut seen),
+                        Err(err) => warn!(error = %err, "Archive.org book search failed"),
+                    }
+                }
+                "gutenberg" if self.config.enable_gutenberg => {
+                    match self.search_gutenberg(trimmed, per_builtin).await {
+                        Ok(found) => push_unique(found, &mut out, &mut seen),
+                        Err(err) => warn!(error = %err, "Gutenberg book search failed"),
+                    }
+                }
+                "openlibrary" if self.config.enable_openlibrary => {
+                    match self.search_openlibrary(trimmed, per_builtin).await {
+                        Ok(found) => push_unique(found, &mut out, &mut seen),
+                        Err(err) => warn!(error = %err, "OpenLibrary book search failed"),
+                    }
+                }
+                "arxiv" if self.config.enable_arxiv => {
+                    match self.search_arxiv(trimmed, per_builtin).await {
+                        Ok(found) => push_unique(found, &mut out, &mut seen),
+                        Err(err) => warn!(error = %err, "arXiv PDF search failed"),
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -680,6 +840,201 @@ pub fn resolve_http_url(base_url: &str, href: &str) -> String {
         }
     }
     raw.to_string()
+}
+
+fn has_cyrillic(s: &str) -> bool {
+    s.chars()
+        .any(|c| ('\u{0400}'..='\u{04FF}').contains(&c) || ('\u{0500}'..='\u{052F}').contains(&c))
+}
+
+fn encode_path_segments(path: &str) -> String {
+    path.split('/')
+        .map(percent_encode)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Extract the best `.epub` filename and optional `.pdf` fallback from an Internet Archive `/metadata/{id}/files` response.
+pub fn pick_archive_files(data: &Value) -> (Option<String>, Option<String>) {
+    let Some(files) = data.get("result").and_then(Value::as_array) else {
+        return (None, None);
+    };
+    let mut epub: Option<String> = None;
+    let mut pdf: Option<String> = None;
+    for f in files {
+        let Some(name) = f.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let lower = name.to_lowercase();
+        if lower.ends_with(".epub") && epub.is_none() {
+            epub = Some(name.to_string());
+        } else if lower.ends_with(".pdf") && !lower.ends_with("_text.pdf") && pdf.is_none() {
+            pdf = Some(name.to_string());
+        }
+    }
+    if pdf.is_none() {
+        for f in files {
+            if let Some(name) = f.get("name").and_then(Value::as_str) {
+                if name.to_lowercase().ends_with(".pdf") {
+                    pdf = Some(name.to_string());
+                    break;
+                }
+            }
+        }
+    }
+    (epub, pdf)
+}
+
+/// Parse Wikimedia Wikisource search API hits into official `ws-export` EPUB candidates.
+pub fn parse_wikisource_hits(data: &Value, lang_code: &str, limit: usize) -> Vec<BookCandidate> {
+    let Some(hits) = data
+        .get("query")
+        .and_then(|q| q.get("search"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let source_name = format!("Wikisource {}", lang_code.to_uppercase());
+    let mut items = Vec::new();
+    for h in hits {
+        if items.len() >= limit {
+            break;
+        }
+        let Some(title) = h
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        else {
+            continue;
+        };
+        if title.contains('/') {
+            continue;
+        }
+        if let Some(size) = h.get("size").and_then(Value::as_u64) {
+            if size < 400 {
+                continue;
+            }
+        }
+        let page = title.replace(' ', "_");
+        let dl_url = format!(
+            "https://ws-export.wmcloud.org/?format=epub&lang={}&page={}",
+            percent_encode(lang_code),
+            percent_encode(&page)
+        );
+        items.push(BookCandidate {
+            title: title.to_string(),
+            author: String::new(),
+            format: "epub".to_string(),
+            source_name: source_name.clone(),
+            download_url: dl_url,
+            fallback_url: None,
+            cover_url: None,
+            year: None,
+            auth_headers: Vec::new(),
+        });
+    }
+    items
+}
+
+/// Parse arXiv Atom XML search feed into direct PDF candidates.
+pub fn parse_arxiv_atom(xml: &str, limit: usize) -> Vec<BookCandidate> {
+    let mut items = Vec::new();
+    let mut pos = 0;
+
+    while let Some(entry_rel) = xml[pos..].find("<entry") {
+        if items.len() >= limit {
+            break;
+        }
+        let start = pos + entry_rel;
+        let Some(end_rel) = xml[start..].find("</entry>") else {
+            break;
+        };
+        let end = start + end_rel + "</entry>".len();
+        let block = &xml[start..end];
+        pos = end;
+
+        let Some(title) = extract_xml_text(block, "title")
+            .map(|t| collapse_ws(&unescape_xml(&t)))
+            .filter(|t| !t.is_empty())
+        else {
+            continue;
+        };
+
+        let mut authors = Vec::new();
+        let mut ap = 0;
+        while let Some(ar) = block[ap..].find("<author") {
+            let a_start = ap + ar;
+            let Some(a_end_rel) = block[a_start..].find("</author>") else {
+                break;
+            };
+            let a_end = a_start + a_end_rel + "</author>".len();
+            if let Some(name) = extract_xml_text(&block[a_start..a_end], "name") {
+                let clean = collapse_ws(&unescape_xml(&name));
+                if !clean.is_empty() {
+                    authors.push(clean);
+                }
+            }
+            ap = a_end;
+            if authors.len() >= 2 {
+                break;
+            }
+        }
+
+        let year = extract_xml_text(block, "published")
+            .map(|p| p.trim().chars().take(4).collect::<String>())
+            .filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()));
+
+        let mut pdf_url: Option<String> = None;
+        let mut lp = 0;
+        while let Some(lr) = block[lp..].find("<link") {
+            let l_start = lp + lr;
+            let Some(l_end_rel) = block[l_start..].find('>') else {
+                break;
+            };
+            let l_end = l_start + l_end_rel + 1;
+            let tag = &block[l_start..l_end];
+            lp = l_end;
+
+            let mime = extract_xml_attr(tag, "type")
+                .unwrap_or_default()
+                .to_lowercase();
+            let link_title = extract_xml_attr(tag, "title")
+                .unwrap_or_default()
+                .to_lowercase();
+            if mime.contains("application/pdf") || link_title == "pdf" {
+                if let Some(href_raw) = extract_xml_attr(tag, "href") {
+                    let mut href = unescape_xml(&href_raw);
+                    if href.starts_with("http://") {
+                        href = format!("https://{}", &href["http://".len()..]);
+                    }
+                    if !href.to_lowercase().ends_with(".pdf") {
+                        href.push_str(".pdf");
+                    }
+                    pdf_url = Some(href);
+                    break;
+                }
+            }
+        }
+
+        let Some(download_url) = pdf_url else {
+            continue;
+        };
+
+        items.push(BookCandidate {
+            title,
+            author: authors.join(", "),
+            format: "pdf".to_string(),
+            source_name: "arXiv".to_string(),
+            download_url,
+            fallback_url: None,
+            cover_url: None,
+            year,
+            auth_headers: Vec::new(),
+        });
+    }
+
+    items
 }
 
 fn percent_encode(input: &str) -> String {
@@ -1361,5 +1716,66 @@ mod tests {
         assert_eq!(parsed2.len(), 1);
         assert_eq!(parsed2[0].format, "epub");
         assert_eq!(parsed2[0].download_url, "https://opds2.example.com/1984.epub");
+    }
+
+    #[test]
+    fn picks_archive_org_epub_and_pdf_files() {
+        let meta: Value = serde_json::json!({
+            "result": [
+                { "name": "book_images.zip", "format": "Images ZIP" },
+                { "name": "Гоголь Николай Мертвые души.epub", "format": "EPUB" },
+                { "name": "sub/book.pdf", "format": "Text PDF" }
+            ]
+        });
+        let (epub, pdf) = pick_archive_files(&meta);
+        assert_eq!(epub.as_deref(), Some("Гоголь Николай Мертвые души.epub"));
+        assert_eq!(pdf.as_deref(), Some("sub/book.pdf"));
+        assert_eq!(
+            encode_path_segments("sub/my book.pdf"),
+            "sub/my%20book.pdf"
+        );
+    }
+
+    #[test]
+    fn parses_wikisource_hits_skipping_subpages_and_stubs() {
+        let data: Value = serde_json::json!({
+            "query": {
+                "search": [
+                    { "title": "Мёртвые души (Гоголь)", "size": 4957 },
+                    { "title": "Мёртвые души/Глава 1", "size": 12000 },
+                    { "title": "Короткая страница", "size": 120 }
+                ]
+            }
+        });
+        let hits = parse_wikisource_hits(&data, "ru", 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Мёртвые души (Гоголь)");
+        assert_eq!(hits[0].source_name, "Wikisource RU");
+        assert_eq!(hits[0].format, "epub");
+        assert!(hits[0].download_url.starts_with("https://ws-export.wmcloud.org/?format=epub&lang=ru&page="));
+        assert!(hits[0].download_url.contains("%D0%9C%D1%91%D1%80%D1%82%D0%B2%D1%8B%D0%B5_%D0%B4%D1%83%D1%88%D0%B8"));
+    }
+
+    #[test]
+    fn parses_arxiv_atom_feed_into_https_pdf_candidates() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>Attention Is All You Need</title>
+    <published>2017-06-12T17:57:34Z</published>
+    <author><name>Ashish Vaswani</name></author>
+    <author><name>Noam Shazeer</name></author>
+    <author><name>Niki Parmar</name></author>
+    <link href="http://arxiv.org/pdf/1706.03762v7" rel="related" type="application/pdf" title="pdf"/>
+  </entry>
+</feed>"#;
+        let hits = parse_arxiv_atom(xml, 3);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Attention Is All You Need");
+        assert_eq!(hits[0].author, "Ashish Vaswani, Noam Shazeer");
+        assert_eq!(hits[0].year.as_deref(), Some("2017"));
+        assert_eq!(hits[0].format, "pdf");
+        assert_eq!(hits[0].source_name, "arXiv");
+        assert_eq!(hits[0].download_url, "https://arxiv.org/pdf/1706.03762v7.pdf");
     }
 }

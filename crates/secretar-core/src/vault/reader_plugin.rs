@@ -3,20 +3,20 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const PLUGIN_ID: &str = "secretar-reader";
-pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v4 */";
+pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v5 */";
 
 const PLUGIN_MANIFEST_JSON: &str = r#"{
   "id": "secretar-reader",
   "name": "Secretar Reader",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "minAppVersion": "1.9.0",
-  "description": "Editorial Liquid Glass reader with highlights-to-article sync, universal formats (EPUB, FB2, MOBI, CBZ, DOCX, ODT, RTF, HTML, TXT/CSV/JSON), open catalogs, and custom Book/Video library APIs (OPDS, Jellyfin/Emby, Plex, Custom JSON).",
+  "description": "Editorial Liquid Glass reader with highlights-to-article sync, universal formats, open-access catalogs (Wikisource RU/EN, Internet Archive, Gutenberg, OpenLibrary, arXiv), and custom Book/Video library APIs (OPDS, Jellyfin/Emby, Plex, Custom JSON).",
   "author": "Secretar",
   "isDesktopOnly": false
 }
 "#;
 
-const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v4 */
+const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v5 */
 .sr-root {
   display: flex;
   flex-direction: column;
@@ -1174,7 +1174,7 @@ body.theme-light .sr-cfg-code {
 }
 "#;
 
-const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v4 */
+const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v5 */
 "use strict";
 
 const { Plugin, PluginSettingTab, Setting, FileView, Modal, Notice, setIcon, requestUrl } = require("obsidian");
@@ -3319,6 +3319,129 @@ async function searchJsonVideoSource(source, query) {
   return items;
 }
 
+function hasCyrillicText(s) {
+  return /[\u0400-\u04FF\u0500-\u052F]/.test(String(s || ""));
+}
+
+function encodePathSegments(path) {
+  return String(path || "").split("/").map(encodeURIComponent).join("/");
+}
+
+async function searchWikisourceCatalog(query, limit = 3) {
+  const langCode = hasCyrillicText(query) ? "ru" : "en";
+  const url = "https://" + langCode + ".wikisource.org/w/api.php?action=query&list=search&srsearch="
+    + encodeURIComponent(query) + "&srnamespace=0&srlimit=6&format=json";
+  const res = await requestUrl({ url });
+  const data = res.json || JSON.parse(String(res.text || "{}"));
+  const hits = (data && data.query && Array.isArray(data.query.search)) ? data.query.search : [];
+  const items = [];
+  for (const h of hits) {
+    const title = String(h.title || "").trim();
+    if (!title || title.includes("/") || (h.size && h.size < 400)) continue;
+    const page = title.replace(/ /g, "_");
+    items.push({
+      title,
+      author: "",
+      meta: "Wikisource " + langCode.toUpperCase() + " · EPUB",
+      dlUrl: "https://ws-export.wmcloud.org/?format=epub&lang=" + langCode + "&page=" + encodeURIComponent(page),
+      ext: "epub",
+      coverUrl: null,
+    });
+    if (items.length >= limit) break;
+  }
+  return items;
+}
+
+async function searchArchiveOrgCatalog(query, limit = 3) {
+  const searchUrl = "https://archive.org/advancedsearch.php?q=mediatype:texts+AND+NOT+access-restricted-item:true+AND+format:EPUB+AND+("
+    + encodeURIComponent(query) + ")&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&rows=5&output=json";
+  const res = await requestUrl({ url: searchUrl });
+  const data = res.json || JSON.parse(String(res.text || "{}"));
+  const docs = (data && data.response && Array.isArray(data.response.docs)) ? data.response.docs : [];
+  const items = [];
+  for (const d of docs) {
+    if (items.length >= limit) break;
+    const id = String(d.identifier || "").trim();
+    if (!id) continue;
+    try {
+      const mRes = await requestUrl({ url: "https://archive.org/metadata/" + encodeURIComponent(id) + "/files" });
+      const mData = mRes.json || JSON.parse(String(mRes.text || "{}"));
+      const files = Array.isArray(mData && mData.result) ? mData.result : [];
+      let epub = null;
+      let pdf = null;
+      for (const f of files) {
+        const name = String((f && f.name) || "");
+        const lower = name.toLowerCase();
+        if (lower.endsWith(".epub") && !epub) epub = name;
+        else if (lower.endsWith(".pdf") && !lower.endsWith("_text.pdf") && !pdf) pdf = name;
+      }
+      if (!pdf) {
+        const anyPdf = files.find((f) => String((f && f.name) || "").toLowerCase().endsWith(".pdf"));
+        if (anyPdf) pdf = anyPdf.name;
+      }
+      const primary = epub || pdf;
+      if (!primary) continue;
+      const ext = epub ? "epub" : "pdf";
+      const dlUrl = "https://archive.org/download/" + encodeURIComponent(id) + "/" + encodePathSegments(primary);
+      const fallbackPdf = epub && pdf
+        ? ("https://archive.org/download/" + encodeURIComponent(id) + "/" + encodePathSegments(pdf))
+        : null;
+      const title = Array.isArray(d.title) ? String(d.title[0] || id) : String(d.title || id);
+      const author = Array.isArray(d.creator) ? d.creator.slice(0, 2).join(", ") : String(d.creator || "");
+      items.push({
+        title,
+        author,
+        meta: "Archive.org" + (d.year ? " · " + d.year : "") + " · " + ext.toUpperCase(),
+        dlUrl,
+        fallbackPdf,
+        ext,
+        coverUrl: "https://archive.org/services/img/" + encodeURIComponent(id),
+      });
+    } catch (_) {}
+  }
+  return items;
+}
+
+async function searchArxivCatalog(query, limit = 3) {
+  const url = "https://export.arxiv.org/api/query?search_query=all:"
+    + encodeURIComponent(query) + "&start=0&max_results=" + Math.max(1, Math.min(5, limit));
+  const res = await requestUrl({ url });
+  const xml = parseXml(String(res.text || ""));
+  const entries = Array.from(xml.querySelectorAll("entry"));
+  const items = [];
+  for (const entry of entries) {
+    if (items.length >= limit) break;
+    const title = normalizeChapterLabel(entry.querySelector("title")?.textContent || "");
+    if (!title) continue;
+    const authors = Array.from(entry.querySelectorAll("author > name"))
+      .map((el) => normalizeChapterLabel(el.textContent || ""))
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(", ");
+    const published = (entry.querySelector("published")?.textContent || "").trim().slice(0, 4);
+    let pdfUrl = "";
+    Array.from(entry.querySelectorAll("link")).forEach((l) => {
+      const mime = (l.getAttribute("type") || "").toLowerCase();
+      const lTitle = (l.getAttribute("title") || "").toLowerCase();
+      if (!pdfUrl && (mime.includes("application/pdf") || lTitle === "pdf")) {
+        pdfUrl = l.getAttribute("href") || "";
+      }
+    });
+    if (!pdfUrl) continue;
+    if (pdfUrl.startsWith("http://")) pdfUrl = "https://" + pdfUrl.slice(7);
+    if (!pdfUrl.toLowerCase().endsWith(".pdf")) pdfUrl += ".pdf";
+    items.push({
+      title,
+      author: authors,
+      meta: "arXiv" + (published ? " · " + published : "") + " · PDF",
+      dlUrl: pdfUrl,
+      ext: "pdf",
+      coverUrl: null,
+    });
+  }
+  return items;
+}
+
 async function testLibrarySource(source, kind) {
   const rawUrl = String(source.url || "").trim();
   if (!rawUrl) throw new Error("Укажи URL источника.");
@@ -3369,6 +3492,26 @@ class SecretarReaderSettingTab extends PluginSettingTab {
     });
 
     new Setting(containerEl)
+      .setName("Викитека / Wikisource (RU & EN EPUB)")
+      .setDesc("Классика и исторические тексты на русском и английском с официальным экспортом в EPUB.")
+      .addToggle((t) =>
+        t.setValue(this.plugin.data.enableWikisource !== false).onChange(async (v) => {
+          this.plugin.data.enableWikisource = v;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Internet Archive (открытые EPUB/PDF)")
+      .setDesc("Прямой поиск по открытым оцифрованным книгам и точному списку файлов Archive.org.")
+      .addToggle((t) =>
+        t.setValue(this.plugin.data.enableArchiveOrg !== false).onChange(async (v) => {
+          this.plugin.data.enableArchiveOrg = v;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    new Setting(containerEl)
       .setName("Project Gutenberg (Gutendex)")
       .setDesc("Встроенный поиск и скачивание классики из общественного достояния.")
       .addToggle((t) =>
@@ -3384,6 +3527,16 @@ class SecretarReaderSettingTab extends PluginSettingTab {
       .addToggle((t) =>
         t.setValue(this.plugin.data.enableOpenLibrary !== false).onChange(async (v) => {
           this.plugin.data.enableOpenLibrary = v;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("arXiv (научные PDF)")
+      .setDesc("Бесплатные научные статьи и учебные материалы по математике, физике, CS и ИИ.")
+      .addToggle((t) =>
+        t.setValue(this.plugin.data.enableArxiv !== false).onChange(async (v) => {
+          this.plugin.data.enableArxiv = v;
           await this.plugin.saveSettings();
         })
       );
@@ -3516,7 +3669,7 @@ class SecretarReaderSettingTab extends PluginSettingTab {
       }
     });
 
-    new Setting(containerEl).addButton((btn) =>
+    const addSetting = new Setting(containerEl).addButton((btn) =>
       btn.setButtonText(cfg.addLabel).setCta().onClick(async () => {
         list.push({
           id: "src-" + Math.random().toString(16).slice(2, 10),
@@ -3532,6 +3685,24 @@ class SecretarReaderSettingTab extends PluginSettingTab {
         this.display();
       })
     );
+    if (cfg.kind === "book") {
+      addSetting.addButton((btn) =>
+        btn.setButtonText("+ Calibre-Web / Kavita / Komga (OPDS)").onClick(async () => {
+          list.push({
+            id: "src-" + Math.random().toString(16).slice(2, 10),
+            name: "Calibre / Kavita (OPDS)",
+            type: "opds",
+            url: "http://127.0.0.1:8083/opds",
+            token: "",
+            username: "",
+            password: "",
+            enabled: true,
+          });
+          await this.plugin.saveSettings();
+          this.display();
+        })
+      );
+    }
   }
 }
 
@@ -3640,8 +3811,11 @@ class SecretarImportModal extends Modal {
     const customBooks = (this.plugin.data.bookSources || []).filter((s) => s && s.enabled !== false && s.url);
     const activeNames = [];
     customBooks.forEach((s) => activeNames.push(s.name || (s.type === "json" ? "JSON API" : "OPDS")));
+    if (this.plugin.data.enableWikisource !== false) activeNames.push("Wikisource");
+    if (this.plugin.data.enableArchiveOrg !== false) activeNames.push("Archive.org");
     if (this.plugin.data.enableGutenberg !== false) activeNames.push("Gutenberg");
     if (this.plugin.data.enableOpenLibrary !== false) activeNames.push("OpenLibrary");
+    if (this.plugin.data.enableArxiv !== false) activeNames.push("arXiv");
 
     this.bodyEl.createDiv({
       cls: "sr-lib-hint",
@@ -3654,7 +3828,7 @@ class SecretarImportModal extends Modal {
     const queryInput = row.createEl("input", {
       cls: "sr-lib-input",
       type: "search",
-      placeholder: "Название или автор (например: Gogol, Orwell, Dostoevsky)…",
+      placeholder: "Название, автор или тема (например: Мёртвые души, Gogol, transformer)…",
     });
     const searchBtn = row.createEl("button", { cls: "sr-lib-dl", text: "Найти" });
     const resultsEl = this.bodyEl.createDiv({ cls: "sr-lib-results" });
@@ -3665,6 +3839,16 @@ class SecretarImportModal extends Modal {
       resultsEl.empty();
       this.statusEl.setText("Ищу книги в подключённых библиотеках…");
       const items = [];
+      const seen = new Set();
+      const pushUnique = (list) => {
+        for (const it of list) {
+          if (!it || !it.dlUrl) continue;
+          const key = it.dlUrl.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          items.push(it);
+        }
+      };
 
       // 1. User-configured OPDS / Custom JSON book sources
       for (const src of customBooks) {
@@ -3672,25 +3856,32 @@ class SecretarImportModal extends Modal {
           const found = src.type === "json"
             ? await searchJsonBookSource(src, q)
             : await searchOpdsSource(src, q);
-          items.push(...found);
+          pushUnique(found);
         } catch (err) {
           new Notice("Ошибка " + (src.name || "API") + ": " + String(err && err.message ? err.message : err), 4500);
         }
       }
 
-      // 2. Project Gutenberg via Gutendex (built-in)
+      const builtinTasks = [];
+      if (this.plugin.data.enableWikisource !== false) {
+        builtinTasks.push(async () => pushUnique(await searchWikisourceCatalog(q, 3)));
+      }
+      if (this.plugin.data.enableArchiveOrg !== false) {
+        builtinTasks.push(async () => pushUnique(await searchArchiveOrgCatalog(q, 3)));
+      }
       if (this.plugin.data.enableGutenberg !== false) {
-        try {
+        builtinTasks.push(async () => {
           const res = await requestUrl({ url: "https://gutendex.com/books/?search=" + encodeURIComponent(q) });
           const data = res.json || JSON.parse(res.text);
-          for (const b of (data.results || []).slice(0, 6)) {
+          const found = [];
+          for (const b of (data.results || []).slice(0, 4)) {
             const fmts = b.formats || {};
             const dlUrl = fmts["application/epub+zip"] || fmts["text/plain; charset=utf-8"] || fmts["text/plain"];
             const ext = fmts["application/epub+zip"] ? "epub" : "txt";
             if (!dlUrl) continue;
             const authors = (b.authors || []).map((a) => a.name).slice(0, 2).join(", ");
             const langs = (b.languages || []).join(", ").toUpperCase();
-            items.push({
+            found.push({
               title: b.title || "Untitled",
               author: authors,
               meta: "Gutenberg" + (langs ? " · " + langs : "") + " · " + ext.toUpperCase(),
@@ -3699,32 +3890,40 @@ class SecretarImportModal extends Modal {
               coverUrl: fmts["image/jpeg"] || null,
             });
           }
-        } catch (_) {}
+          pushUnique(found);
+        });
       }
-
-      // 3. OpenLibrary / Internet Archive (built-in public domain)
       if (this.plugin.data.enableOpenLibrary !== false) {
-        try {
+        builtinTasks.push(async () => {
           const url = "https://openlibrary.org/search.json?q=" + encodeURIComponent(q)
-            + "&limit=8&fields=title,author_name,first_publish_year,ia,ebook_access,cover_i";
+            + "&limit=6&fields=title,author_name,first_publish_year,ia,ebook_access,cover_i";
           const res = await requestUrl({ url });
           const data = res.json || JSON.parse(res.text);
+          const found = [];
           for (const d of (data.docs || [])) {
             if (d.ebook_access !== "public" || !Array.isArray(d.ia) || d.ia.length === 0) continue;
             const ia = d.ia[0];
             const authors = Array.isArray(d.author_name) ? d.author_name.slice(0, 2).join(", ") : "";
-            items.push({
+            found.push({
               title: d.title || "Untitled",
               author: authors,
-              meta: "Archive.org" + (d.first_publish_year ? " · " + d.first_publish_year : "") + " · EPUB",
+              meta: "OpenLibrary" + (d.first_publish_year ? " · " + d.first_publish_year : "") + " · EPUB",
               dlUrl: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".epub",
               fallbackPdf: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".pdf",
               ext: "epub",
               coverUrl: d.cover_i ? ("https://covers.openlibrary.org/b/id/" + d.cover_i + "-L.jpg") : null,
             });
-            if (items.length >= 18) break;
+            if (found.length >= 4) break;
           }
-        } catch (_) {}
+          pushUnique(found);
+        });
+      }
+      if (this.plugin.data.enableArxiv !== false) {
+        builtinTasks.push(async () => pushUnique(await searchArxivCatalog(q, 3)));
+      }
+
+      for (const task of builtinTasks) {
+        try { await task(); } catch (_) {}
       }
 
       if (items.length === 0) {
@@ -4088,6 +4287,9 @@ class SecretarReaderPlugin extends Plugin {
         highlights: {},
         enableGutenberg: true,
         enableOpenLibrary: true,
+        enableArchiveOrg: true,
+        enableWikisource: true,
+        enableArxiv: true,
         bookSources: [],
         videoSources: [],
       },
@@ -4251,10 +4453,10 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(pdir.join("manifest.json")).unwrap())
                 .unwrap();
         assert_eq!(manifest["id"].as_str(), Some(PLUGIN_ID));
-        assert_eq!(manifest["version"].as_str(), Some("1.3.0"));
+        assert_eq!(manifest["version"].as_str(), Some("1.4.0"));
 
         let main_js = std::fs::read_to_string(pdir.join("main.js")).unwrap();
-        assert!(main_js.starts_with("/* secretar-reader-v4 */"));
+        assert!(main_js.starts_with("/* secretar-reader-v5 */"));
         assert!(main_js.starts_with(PLUGIN_VERSION_MARKER));
         assert!(main_js.contains("parseMobi"));
         assert!(main_js.contains("parseRtf"));
@@ -4266,6 +4468,9 @@ mod tests {
         assert!(main_js.contains("searchOpdsSource"));
         assert!(main_js.contains("searchJellyfinSource"));
         assert!(main_js.contains("searchJsonVideoSource"));
+        assert!(main_js.contains("searchWikisourceCatalog"));
+        assert!(main_js.contains("searchArchiveOrgCatalog"));
+        assert!(main_js.contains("searchArxivCatalog"));
 
         let list: Vec<String> = serde_json::from_str(
             &std::fs::read_to_string(obsidian.join("community-plugins.json")).unwrap(),

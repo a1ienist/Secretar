@@ -350,6 +350,12 @@ pub struct BooksConfig {
     pub enable_gutenberg: bool,
     #[serde(default = "default_true")]
     pub enable_openlibrary: bool,
+    #[serde(default = "default_true")]
+    pub enable_archive_org: bool,
+    #[serde(default = "default_true")]
+    pub enable_wikisource: bool,
+    #[serde(default = "default_true")]
+    pub enable_arxiv: bool,
     #[serde(default = "default_books_timeout")]
     pub timeout_secs: u64,
     #[serde(default = "default_max_book_download_mb")]
@@ -363,6 +369,9 @@ impl Default for BooksConfig {
         Self {
             enable_gutenberg: true,
             enable_openlibrary: true,
+            enable_archive_org: true,
+            enable_wikisource: true,
+            enable_arxiv: true,
             timeout_secs: default_books_timeout(),
             max_download_mb: default_max_book_download_mb(),
             sources: Vec::new(),
@@ -556,6 +565,9 @@ mod tests {
         let default_cfg = BooksConfig::default();
         assert!(default_cfg.enable_gutenberg);
         assert!(default_cfg.enable_openlibrary);
+        assert!(default_cfg.enable_archive_org);
+        assert!(default_cfg.enable_wikisource);
+        assert!(default_cfg.enable_arxiv);
         assert_eq!(default_cfg.timeout_secs, 25);
         assert_eq!(default_cfg.max_download_mb, 50);
         assert!(default_cfg.sources.is_empty());
@@ -586,6 +598,9 @@ token = "tok123"
         let parsed: SecretarConfig = toml::from_str(raw).unwrap();
         assert!(!parsed.books.enable_gutenberg);
         assert!(parsed.books.enable_openlibrary);
+        assert!(parsed.books.enable_archive_org);
+        assert!(parsed.books.enable_wikisource);
+        assert!(parsed.books.enable_arxiv);
         assert_eq!(parsed.books.timeout_secs, 15);
         assert_eq!(parsed.books.max_download_mb, 40);
         assert_eq!(parsed.books.sources.len(), 2);
