@@ -691,18 +691,19 @@ impl HybridEnricher {
         Some(meta)
     }
 
-    async fn wiki_search_title(
+    async fn wiki_search_titles(
         &self,
         lang: &str,
         query: &str,
         hint: Option<&str>,
-    ) -> Option<String> {
+    ) -> Vec<String> {
         let mut attempts = Vec::new();
         if let Some(h) = hint.filter(|h| !h.trim().is_empty()) {
             attempts.push(format!("{query} {h}"));
         }
         attempts.push(query.to_string());
 
+        let mut out = Vec::new();
         for q in attempts {
             let search_url = format!(
                 "https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit=5&format=json",
@@ -718,15 +719,31 @@ impl HybridEnricher {
                 continue;
             };
             if let Some(hits) = parsed.query.map(|q| q.search) {
-                if let Some(best) = hits.iter().find(|h| !is_wiki_list_title(&h.title)) {
-                    return Some(best.title.clone());
+                for h in hits {
+                    if !is_wiki_list_title(&h.title)
+                        && !out.iter().any(|existing: &String| existing == &h.title)
+                    {
+                        out.push(h.title);
+                    }
                 }
-                if let Some(first) = hits.into_iter().next() {
-                    return Some(first.title);
+                if !out.is_empty() {
+                    return out;
                 }
             }
         }
-        None
+        out
+    }
+
+    async fn wiki_search_title(
+        &self,
+        lang: &str,
+        query: &str,
+        hint: Option<&str>,
+    ) -> Option<String> {
+        self.wiki_search_titles(lang, query, hint)
+            .await
+            .into_iter()
+            .next()
     }
 
     async fn wiki_fetch_summary(
@@ -753,9 +770,29 @@ impl HybridEnricher {
         lang: &str,
         query: &str,
         hint: Option<&str>,
+        reject_screen: bool,
     ) -> Option<EnrichedMetadata> {
-        let title = self.wiki_search_title(lang, query, hint).await?;
-        self.wiki_fetch_summary(lang, &title, query).await
+        let titles = self.wiki_search_titles(lang, query, hint).await;
+        for title in titles.into_iter().take(5) {
+            if reject_screen && is_screen_adaptation_desc(&title) {
+                continue;
+            }
+            let Some(meta) = self.wiki_fetch_summary(lang, &title, query).await else {
+                continue;
+            };
+            if reject_screen
+                && meta
+                    .short_description
+                    .as_deref()
+                    .or(meta.description.as_deref())
+                    .map(is_screen_adaptation_desc)
+                    .unwrap_or(false)
+            {
+                continue;
+            }
+            return Some(meta);
+        }
+        None
     }
 
     async fn enrich_wikipedia(
@@ -765,20 +802,39 @@ impl HybridEnricher {
         hint_ru: Option<&str>,
         hint_en: Option<&str>,
     ) -> Option<EnrichedMetadata> {
+        self.enrich_wikipedia_opts(query, lang, hint_ru, hint_en, false)
+            .await
+    }
+
+    async fn enrich_wikipedia_opts(
+        &self,
+        query: &str,
+        lang: AppLanguage,
+        hint_ru: Option<&str>,
+        hint_en: Option<&str>,
+        reject_screen: bool,
+    ) -> Option<EnrichedMetadata> {
         let (first, first_hint, second, second_hint) = match lang {
             AppLanguage::Ru => ("ru", hint_ru, "en", hint_en),
             AppLanguage::En => ("en", hint_en, "ru", hint_ru),
         };
-        if let Some(mut meta) = self.wiki_lookup_lang(first, query, first_hint).await {
+        if let Some(mut meta) = self
+            .wiki_lookup_lang(first, query, first_hint, reject_screen)
+            .await
+        {
             // Only borrow a missing cover image from the alternate language so descriptions never mix languages.
             if meta.cover_url.is_none() {
-                if let Some(alt) = self.wiki_lookup_lang(second, query, second_hint).await {
+                if let Some(alt) = self
+                    .wiki_lookup_lang(second, query, second_hint, reject_screen)
+                    .await
+                {
                     meta.cover_url = alt.cover_url;
                 }
             }
             return Some(meta);
         }
-        self.wiki_lookup_lang(second, query, second_hint).await
+        self.wiki_lookup_lang(second, query, second_hint, reject_screen)
+            .await
     }
 
     async fn enrich_book_openlibrary(&self, title: &str) -> Option<EnrichedMetadata> {
@@ -868,6 +924,28 @@ fn is_wiki_list_title(title: &str) -> bool {
         || lower.starts_with("список ")
         || lower.starts_with("category:")
         || lower.starts_with("категория:")
+}
+
+/// Returns true when a Wikipedia title or short description refers to a TV series or film adaptation.
+pub fn is_screen_adaptation_desc(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    [
+        "телесериал",
+        "мини-сериал",
+        "сериал",
+        "телефильм",
+        "художественный фильм",
+        "(фильм",
+        "фильм ",
+        "television series",
+        "tv series",
+        "miniseries",
+        "(film",
+        " film",
+        "movie",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
 }
 
 /// Count unique meaningful query stems (`>= 4` chars, 5-char stem prefix) found in `text`.
@@ -1214,6 +1292,10 @@ pub fn clean_wiki_title(title: &str) -> String {
                 || inside.contains("сериал")
                 || inside.contains("роман")
                 || inside.contains("novel")
+                || inside.contains("повесть")
+                || inside.contains("рассказ")
+                || inside.contains("пьеса")
+                || inside.contains("поэма")
                 || inside.contains("книга")
                 || inside.contains("book")
                 || inside.contains("игра")
@@ -1388,9 +1470,15 @@ impl Enricher for HybridEnricher {
         }
 
         if type_lower == "book" || shelf_lower.contains("книг") || shelf_lower.contains("book") {
-            debug!(title = %item.title, lang = %lang, "enriching book via Wikipedia + OpenLibrary");
+            let book_query = match item.author_or_creator.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+                Some(author) if !item.title.to_lowercase().contains(&author.to_lowercase()) => {
+                    format!("{} {author}", item.title)
+                }
+                _ => item.title.clone(),
+            };
+            debug!(query = %book_query, lang = %lang, "enriching book via Wikipedia + OpenLibrary");
             let mut result = self
-                .enrich_wikipedia(&item.title, lang, Some("роман"), Some("novel"))
+                .enrich_wikipedia_opts(&book_query, lang, Some("роман"), Some("novel"), true)
                 .await
                 .unwrap_or_default();
             if result.cover_url.is_none() || result.author_or_creator.is_none() {
@@ -1820,5 +1908,11 @@ mod tests {
         assert!(is_wiki_list_title("List of Neon Genesis Evangelion films"));
         assert!(is_wiki_list_title("Список фильмов"));
         assert!(!is_wiki_list_title("Neon Genesis Evangelion"));
+        assert!(is_screen_adaptation_desc("российский драматический телесериал"));
+        assert!(is_screen_adaptation_desc("Куприн (телесериал)"));
+        assert!(is_screen_adaptation_desc("American television series"));
+        assert!(!is_screen_adaptation_desc("повесть Александра Куприна"));
+        assert_eq!(clean_wiki_title("Яма (повесть)"), "Яма");
+        assert_eq!(clean_wiki_title("Мёртвые души (поэма)"), "Мёртвые души");
     }
 }

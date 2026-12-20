@@ -1144,7 +1144,12 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
             return Ok(());
         };
 
-        let found = state.book_catalog.search(&entry.title, 5).await;
+        let query = state
+            .vault
+            .card_book_search_query(&entry.id)
+            .await
+            .unwrap_or_else(|| entry.title.clone());
+        let found = state.book_catalog.search(&query, 5).await;
         if found.is_empty() {
             let text = match lang {
                 AppLanguage::Ru => format!(

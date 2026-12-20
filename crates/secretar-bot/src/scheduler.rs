@@ -182,7 +182,12 @@ async fn notify_outcomes(state: &AppState, outcomes: Vec<ItemOutcome>, lang: App
             let mut quick_downloads: Vec<(String, BookCandidate)> = Vec::new();
 
             if is_book_shelf(&card.shelf) && !has_attachment {
-                let found = state.book_catalog.search(&card.title, 3).await;
+                let query = state
+                    .vault
+                    .card_book_search_query(&card.id)
+                    .await
+                    .unwrap_or_else(|| card.title.clone());
+                let found = state.book_catalog.search(&query, 3).await;
                 if !found.is_empty() {
                     let mut guard = state.pending_book_downloads.lock().await;
                     if guard.len() > 64 {

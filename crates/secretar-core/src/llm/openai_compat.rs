@@ -128,6 +128,86 @@ impl OpenAiCompatProvider {
             self.startup_timeout
         )))
     }
+
+    async fn send_chat_request(
+        &self,
+        messages: &[ChatMessage<'_>],
+        temperature: f32,
+        context_label: &str,
+    ) -> CoreResult<String> {
+        let url = chat_completions_url(&self.base_url);
+        let mut try_json_mode = true;
+
+        loop {
+            let body = ChatRequest {
+                model: &self.model,
+                messages: messages
+                    .iter()
+                    .map(|m| ChatMessage {
+                        role: m.role,
+                        content: m.content,
+                    })
+                    .collect(),
+                temperature,
+                response_format: try_json_mode.then_some(ResponseFormat {
+                    kind: "json_object",
+                }),
+            };
+
+            let mut req = self.client.post(&url).json(&body);
+            if let Some(key) = &self.api_key {
+                if !key.trim().is_empty() {
+                    req = req.bearer_auth(key);
+                }
+            }
+
+            let resp = req.send().await?;
+            let status = resp.status();
+            if status == reqwest::StatusCode::BAD_REQUEST && try_json_mode {
+                let err_text = resp.text().await.unwrap_or_default();
+                debug!(
+                    model = %self.model,
+                    url = %url,
+                    status = %status,
+                    body = %err_text,
+                    "server rejected json_object response_format; retrying without it"
+                );
+                try_json_mode = false;
+                continue;
+            }
+            if !status.is_success() {
+                let text = resp.text().await.unwrap_or_default();
+                return Err(CoreError::Llm(format!(
+                    "OpenAI-compatible {context_label} returned HTTP {status}: {text}"
+                )));
+            }
+
+            let parsed: ChatResponse = resp.json().await?;
+            return parsed
+                .choices
+                .into_iter()
+                .next()
+                .map(|c| c.message.content)
+                .ok_or_else(|| CoreError::Llm("LLM response contained no choices".to_string()));
+        }
+    }
+}
+
+/// Build the full chat completions endpoint URL for both local servers and cloud OpenAI-compatible APIs.
+pub fn chat_completions_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let lower = trimmed.to_lowercase();
+    if lower.ends_with("/chat/completions") {
+        trimmed.to_string()
+    } else if lower.ends_with("/v1")
+        || lower.ends_with("/v1beta/openai")
+        || lower.ends_with("/openai")
+        || lower.ends_with("/api/v1")
+    {
+        format!("{trimmed}/chat/completions")
+    } else {
+        format!("{trimmed}/v1/chat/completions")
+    }
 }
 
 #[async_trait]
@@ -149,50 +229,22 @@ impl LlmProvider for OpenAiCompatProvider {
     ) -> CoreResult<ExtractionBatch> {
         self.ensure_managed_server().await?;
 
-        let url = format!("{}/v1/chat/completions", self.base_url);
         let system_prompt = build_system_prompt(shelves, existing_cards, lang);
-        let body = ChatRequest {
-            model: &self.model,
-            messages: vec![
-                ChatMessage {
-                    role: "system",
-                    content: &system_prompt,
-                },
-                ChatMessage {
-                    role: "user",
-                    content: raw_text,
-                },
-            ],
-            temperature: 0.1,
-            response_format: Some(ResponseFormat {
-                kind: "json_object",
-            }),
-        };
-
-        debug!(model = %self.model, url = %url, "sending extraction request to OpenAI-compat LLM");
-        let mut req = self.client.post(&url).json(&body);
-        if let Some(key) = &self.api_key {
-            if !key.trim().is_empty() {
-                req = req.bearer_auth(key);
-            }
-        }
-
-        let resp = req.send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(CoreError::Llm(format!(
-                "OpenAI-compatible server returned HTTP {status}: {text}"
-            )));
-        }
-
-        let parsed: ChatResponse = resp.json().await?;
-        let content = parsed
-            .choices
-            .first()
-            .map(|c| c.message.content.as_str())
-            .ok_or_else(|| CoreError::Llm("LLM response contained no choices".to_string()))?;
-        parse_extraction_batch(content, raw_text, lang)
+        debug!(model = %self.model, base_url = %self.base_url, "sending extraction request to OpenAI-compat LLM");
+        let messages = [
+            ChatMessage {
+                role: "system",
+                content: &system_prompt,
+            },
+            ChatMessage {
+                role: "user",
+                content: raw_text,
+            },
+        ];
+        let content = self
+            .send_chat_request(&messages, 0.1, "server")
+            .await?;
+        parse_extraction_batch(&content, raw_text, lang)
     }
 
     async fn summarize_article(
@@ -204,51 +256,23 @@ impl LlmProvider for OpenAiCompatProvider {
     ) -> CoreResult<ArticleDigest> {
         self.ensure_managed_server().await?;
 
-        let url = format!("{}/v1/chat/completions", self.base_url);
         let (system_prompt, user_prompt) =
             build_article_summary_prompt(topic, article_title, article_text, lang);
-        let body = ChatRequest {
-            model: &self.model,
-            messages: vec![
-                ChatMessage {
-                    role: "system",
-                    content: &system_prompt,
-                },
-                ChatMessage {
-                    role: "user",
-                    content: &user_prompt,
-                },
-            ],
-            temperature: 0.2,
-            response_format: Some(ResponseFormat {
-                kind: "json_object",
-            }),
-        };
-
         debug!(model = %self.model, title = %article_title, "summarizing article via OpenAI-compat LLM");
-        let mut req = self.client.post(&url).json(&body);
-        if let Some(key) = &self.api_key {
-            if !key.trim().is_empty() {
-                req = req.bearer_auth(key);
-            }
-        }
-
-        let resp = req.send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(CoreError::Llm(format!(
-                "OpenAI-compatible article summary returned HTTP {status}: {text}"
-            )));
-        }
-
-        let parsed: ChatResponse = resp.json().await?;
-        let content = parsed
-            .choices
-            .first()
-            .map(|c| c.message.content.as_str())
-            .ok_or_else(|| CoreError::Llm("LLM response contained no choices".to_string()))?;
-        parse_article_digest(content)
+        let messages = [
+            ChatMessage {
+                role: "system",
+                content: &system_prompt,
+            },
+            ChatMessage {
+                role: "user",
+                content: &user_prompt,
+            },
+        ];
+        let content = self
+            .send_chat_request(&messages, 0.2, "article summary")
+            .await?;
+        parse_article_digest(&content)
     }
 
     async fn answer_question(
@@ -259,50 +283,22 @@ impl LlmProvider for OpenAiCompatProvider {
     ) -> CoreResult<VaultQaLlmResponse> {
         self.ensure_managed_server().await?;
 
-        let url = format!("{}/v1/chat/completions", self.base_url);
         let (system_prompt, user_prompt) = build_qa_prompt(question, vault_context, lang);
-        let body = ChatRequest {
-            model: &self.model,
-            messages: vec![
-                ChatMessage {
-                    role: "system",
-                    content: &system_prompt,
-                },
-                ChatMessage {
-                    role: "user",
-                    content: &user_prompt,
-                },
-            ],
-            temperature: 0.2,
-            response_format: Some(ResponseFormat {
-                kind: "json_object",
-            }),
-        };
-
         debug!(model = %self.model, "answering vault question via OpenAI-compat LLM");
-        let mut req = self.client.post(&url).json(&body);
-        if let Some(key) = &self.api_key {
-            if !key.trim().is_empty() {
-                req = req.bearer_auth(key);
-            }
-        }
-
-        let resp = req.send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(CoreError::Llm(format!(
-                "OpenAI-compatible Q&A returned HTTP {status}: {text}"
-            )));
-        }
-
-        let parsed: ChatResponse = resp.json().await?;
-        let content = parsed
-            .choices
-            .first()
-            .map(|c| c.message.content.as_str())
-            .ok_or_else(|| CoreError::Llm("LLM response contained no choices".to_string()))?;
-        parse_qa_response(content)
+        let messages = [
+            ChatMessage {
+                role: "system",
+                content: &system_prompt,
+            },
+            ChatMessage {
+                role: "user",
+                content: &user_prompt,
+            },
+        ];
+        let content = self
+            .send_chat_request(&messages, 0.2, "Q&A")
+            .await?;
+        parse_qa_response(&content)
     }
 
     async fn unload(&self) -> CoreResult<()> {
@@ -315,5 +311,42 @@ impl LlmProvider for OpenAiCompatProvider {
             let _ = child.wait().await;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_local_and_cloud_chat_completions_urls() {
+        assert_eq!(
+            chat_completions_url("http://127.0.0.1:8080"),
+            "http://127.0.0.1:8080/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_completions_url("https://api.openai.com/v1"),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_completions_url("https://openrouter.ai/api/v1/"),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_completions_url("https://generativelanguage.googleapis.com/v1beta/openai"),
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        );
+        assert_eq!(
+            chat_completions_url("https://api.groq.com/openai/v1"),
+            "https://api.groq.com/openai/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_completions_url("https://api.deepseek.com"),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_completions_url("https://example.com/custom/chat/completions"),
+            "https://example.com/custom/chat/completions"
+        );
     }
 }

@@ -975,6 +975,28 @@ impl VaultManager {
         })
     }
 
+    /// Build a search query for book catalogs including the saved author when available.
+    pub async fn card_book_search_query(&self, card_id: &str) -> Option<String> {
+        let _guard = self.lock.lock().await;
+        let entry = self.index.get(card_id).ok()??;
+        let path = self.vault_path.join(&entry.rel_path);
+        let title = entry.title.trim().to_string();
+        if let Ok(md) = std::fs::read_to_string(&path) {
+            let old = parse_existing_card_sections(&md);
+            if let Some(author) = old
+                .author_or_creator
+                .as_deref()
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+            {
+                if !title.to_lowercase().contains(&author.to_lowercase()) {
+                    return Some(format!("{title} {author}"));
+                }
+            }
+        }
+        (!title.is_empty()).then_some(title)
+    }
+
     /// Delete a card file from the Vault, remove it from the index, and clean incoming wikilinks.
     pub async fn delete_card(&self, card_id: &str) -> CoreResult<CardIndexEntry> {
         let _guard = self.lock.lock().await;
