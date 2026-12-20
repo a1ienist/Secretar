@@ -1,8 +1,8 @@
 use crate::config::LlmConfig;
-use crate::domain::{CardIndexEntry, ExtractionBatch, ShelfInfo};
+use crate::domain::{ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo};
 use crate::error::{CoreError, CoreResult};
-use crate::llm::parser::parse_extraction_batch;
-use crate::llm::prompt::build_system_prompt;
+use crate::llm::parser::{parse_article_digest, parse_extraction_batch};
+use crate::llm::prompt::{build_article_summary_prompt, build_system_prompt};
 use crate::llm::LlmProvider;
 use async_trait::async_trait;
 use reqwest::Client;
@@ -190,6 +190,61 @@ impl LlmProvider for OpenAiCompatProvider {
             .map(|c| c.message.content.as_str())
             .ok_or_else(|| CoreError::Llm("LLM response contained no choices".to_string()))?;
         parse_extraction_batch(content, raw_text)
+    }
+
+    async fn summarize_article(
+        &self,
+        topic: &str,
+        article_title: &str,
+        article_text: &str,
+    ) -> CoreResult<ArticleDigest> {
+        self.ensure_managed_server().await?;
+
+        let url = format!("{}/v1/chat/completions", self.base_url);
+        let (system_prompt, user_prompt) =
+            build_article_summary_prompt(topic, article_title, article_text);
+        let body = ChatRequest {
+            model: &self.model,
+            messages: vec![
+                ChatMessage {
+                    role: "system",
+                    content: &system_prompt,
+                },
+                ChatMessage {
+                    role: "user",
+                    content: &user_prompt,
+                },
+            ],
+            temperature: 0.2,
+            response_format: Some(ResponseFormat {
+                kind: "json_object",
+            }),
+        };
+
+        debug!(model = %self.model, title = %article_title, "summarizing article via OpenAI-compat LLM");
+        let mut req = self.client.post(&url).json(&body);
+        if let Some(key) = &self.api_key {
+            if !key.trim().is_empty() {
+                req = req.bearer_auth(key);
+            }
+        }
+
+        let resp = req.send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(CoreError::Llm(format!(
+                "OpenAI-compatible article summary returned HTTP {status}: {text}"
+            )));
+        }
+
+        let parsed: ChatResponse = resp.json().await?;
+        let content = parsed
+            .choices
+            .first()
+            .map(|c| c.message.content.as_str())
+            .ok_or_else(|| CoreError::Llm("LLM response contained no choices".to_string()))?;
+        parse_article_digest(content)
     }
 
     async fn unload(&self) -> CoreResult<()> {

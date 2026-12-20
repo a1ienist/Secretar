@@ -4,7 +4,7 @@ pub mod parser;
 pub mod prompt;
 
 use crate::config::{LlmBackendKind, LlmConfig};
-use crate::domain::{CardIndexEntry, ExtractionBatch, ShelfInfo};
+use crate::domain::{ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo};
 use crate::error::CoreResult;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -22,6 +22,14 @@ pub trait LlmProvider: Send + Sync {
         shelves: &[ShelfInfo],
         existing_cards: &[CardIndexEntry],
     ) -> CoreResult<ExtractionBatch>;
+
+    /// Build a rich structured knowledge digest from fetched article text.
+    async fn summarize_article(
+        &self,
+        topic: &str,
+        article_title: &str,
+        article_text: &str,
+    ) -> CoreResult<ArticleDigest>;
 
     /// Unload the model / stop any managed server process so VRAM returns to 0 MB.
     async fn unload(&self) -> CoreResult<()>;

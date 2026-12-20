@@ -1,8 +1,8 @@
 use crate::config::LlmConfig;
-use crate::domain::{CardIndexEntry, ExtractionBatch, ShelfInfo};
+use crate::domain::{ArticleDigest, CardIndexEntry, ExtractionBatch, ShelfInfo};
 use crate::error::{CoreError, CoreResult};
-use crate::llm::parser::parse_extraction_batch;
-use crate::llm::prompt::build_system_prompt;
+use crate::llm::parser::{parse_article_digest, parse_extraction_batch};
+use crate::llm::prompt::{build_article_summary_prompt, build_system_prompt};
 use crate::llm::LlmProvider;
 use async_trait::async_trait;
 use reqwest::Client;
@@ -129,6 +129,47 @@ impl LlmProvider for OllamaProvider {
 
         let parsed: OllamaChatResponse = resp.json().await?;
         parse_extraction_batch(&parsed.message.content, raw_text)
+    }
+
+    async fn summarize_article(
+        &self,
+        topic: &str,
+        article_title: &str,
+        article_text: &str,
+    ) -> CoreResult<ArticleDigest> {
+        let url = format!("{}/api/chat", self.base_url);
+        let (system_prompt, user_prompt) =
+            build_article_summary_prompt(topic, article_title, article_text);
+        let body = OllamaChatRequest {
+            model: &self.model,
+            messages: vec![
+                OllamaMessage {
+                    role: "system",
+                    content: &system_prompt,
+                },
+                OllamaMessage {
+                    role: "user",
+                    content: &user_prompt,
+                },
+            ],
+            stream: false,
+            format: "json",
+            keep_alive: &self.keep_alive,
+            options: OllamaOptions { temperature: 0.2 },
+        };
+
+        debug!(model = %self.model, title = %article_title, "summarizing article via Ollama");
+        let resp = self.client.post(&url).json(&body).send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(CoreError::Llm(format!(
+                "Ollama article summary returned HTTP {status}: {text}"
+            )));
+        }
+
+        let parsed: OllamaChatResponse = resp.json().await?;
+        parse_article_digest(&parsed.message.content)
     }
 
     async fn unload(&self) -> CoreResult<()> {

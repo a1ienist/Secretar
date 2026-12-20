@@ -1,4 +1,4 @@
-use crate::domain::{CardAction, ExtractedItem, ExtractionBatch};
+use crate::domain::{ArticleDigest, CardAction, ExtractedItem, ExtractionBatch};
 use crate::error::{CoreError, CoreResult};
 
 /// Strip Qwen3-style `<think>...</think>` blocks and markdown code fences, then extract JSON.
@@ -76,6 +76,12 @@ pub fn parse_extraction_batch(raw: &str, user_input: &str) -> CoreResult<Extract
             .take()
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty());
+
+        item.search_query = item
+            .search_query
+            .take()
+            .map(|q| q.trim().to_string())
+            .filter(|q| !q.is_empty());
 
         // Validate rating range 0..=10 and round to 1 decimal place.
         item.rating = item
@@ -193,6 +199,7 @@ pub fn fallback_diary_item(raw_text: &str) -> ExtractedItem {
         user_notes: None,
         tags: vec!["inbox".to_string()],
         source_url,
+        search_query: None,
         author_or_creator: None,
         year: None,
         is_diary: true,
@@ -229,6 +236,38 @@ pub fn extract_first_url(text: &str) -> Option<String> {
             None
         }
     })
+}
+
+/// Parse an LLM article-digest JSON response into a cleaned `ArticleDigest`.
+pub fn parse_article_digest(raw: &str) -> CoreResult<ArticleDigest> {
+    let cleaned = clean_llm_json(raw);
+    let mut digest: ArticleDigest = serde_json::from_str(&cleaned).map_err(|err| {
+        CoreError::Llm(format!(
+            "failed to parse article digest JSON: {err}; snippet={}",
+            truncate_chars(&cleaned, 240)
+        ))
+    })?;
+    digest.summary = digest.summary.trim().to_string();
+    digest.structured_markdown = digest.structured_markdown.trim().to_string();
+    digest.key_points = digest
+        .key_points
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    digest.tags = digest
+        .tags
+        .into_iter()
+        .map(|t| normalize_tag(&t))
+        .filter(|t| !t.is_empty())
+        .collect();
+    if digest.summary.is_empty()
+        && digest.key_points.is_empty()
+        && digest.structured_markdown.is_empty()
+    {
+        return Err(CoreError::Llm("LLM returned an empty article digest".to_string()));
+    }
+    Ok(digest)
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -337,5 +376,21 @@ mod tests {
         assert_eq!(item.shelf, "Дневник");
         assert_eq!(item.source_url.as_deref(), Some("https://example.com/post"));
         assert!(item.is_diary);
+    }
+
+    #[test]
+    fn parses_article_digest_with_think_and_fence() {
+        let raw = r####"<think>анализирую</think>
+```json
+{
+  "summary": "Статья разбирает тему свободы воли.",
+  "key_points": ["Насилие как выбор", "Сленг надсат"],
+  "structured_markdown": "### Основные идеи\n\nАвтор анализирует роман.",
+  "tags": ["#Антиутопия", "1962", "свобода воли"]
+}
+```"####;
+        let digest = parse_article_digest(raw).expect("digest");
+        assert_eq!(digest.key_points.len(), 2);
+        assert_eq!(digest.tags, vec!["антиутопия", "свобода-воли"]);
     }
 }

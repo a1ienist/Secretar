@@ -94,6 +94,8 @@ pub struct ExtractedItem {
     #[serde(default)]
     pub source_url: Option<String>,
     #[serde(default)]
+    pub search_query: Option<String>,
+    #[serde(default)]
     pub author_or_creator: Option<String>,
     #[serde(default)]
     pub year: Option<u16>,
@@ -121,12 +123,28 @@ pub struct EnrichedMetadata {
     pub short_description: Option<String>,
     /// Full encyclopedic lead paragraph for `## Описание`.
     pub extract: Option<String>,
+    /// Extracted full article body text used by LLM summarization to build a real knowledge digest.
+    #[serde(default)]
+    pub full_text: Option<String>,
     pub cover_url: Option<String>,
     pub author_or_creator: Option<String>,
     pub year: Option<u16>,
     pub source_url: Option<String>,
     #[serde(default)]
     pub aliases: Vec<String>,
+}
+
+/// Structured knowledge digest produced by the LLM from a real fetched article.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ArticleDigest {
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub key_points: Vec<String>,
+    #[serde(default)]
+    pub structured_markdown: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// Result returned when a card is created or updated in the Obsidian Vault.

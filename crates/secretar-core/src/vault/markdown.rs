@@ -195,6 +195,8 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
     if !data.source_url.is_empty() {
         let link_label = if data.source_url.contains("wikipedia.org") {
             "Wikipedia"
+        } else if data.source_url.contains("cyberleninka.ru") {
+            "CyberLeninka"
         } else {
             "Открыть ссылку"
         };
@@ -247,10 +249,11 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
 
 pub fn status_emoji(status: &str) -> &'static str {
     let lower = status.trim().to_lowercase();
-    if lower.contains("просмотр")
-        || lower.contains("прочита")
-        || lower.contains("готово")
-        || lower.contains("оценено")
+    if lower == "просмотрено"
+        || lower == "прочитано"
+        || lower == "готово"
+        || lower == "оценено"
+        || lower == "завершено"
     {
         "✅"
     } else if lower.contains("запис") {
@@ -515,5 +518,14 @@ mod tests {
         let output = replace_frontmatter_shelf(input, "Статьи");
         assert!(output.contains("shelf: \"Статьи\""));
         assert!(output.contains("# Тест"));
+    }
+
+    #[test]
+    fn status_emoji_distinguishes_wishlist_from_completed() {
+        assert_eq!(status_emoji("прочитать позже"), "📌");
+        assert_eq!(status_emoji("хочу посмотреть"), "📌");
+        assert_eq!(status_emoji("прочитано"), "✅");
+        assert_eq!(status_emoji("просмотрено"), "✅");
+        assert_eq!(status_emoji("записано"), "📝");
     }
 }

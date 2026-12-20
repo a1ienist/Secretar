@@ -201,10 +201,11 @@ impl VaultManager {
         let _guard = self.lock.lock().await;
         let entries = self.index.load()?;
 
-        let should_try_match = item.action == CardAction::Update
-            || item.target_card_id.is_some()
-            || item.rating.is_some()
-            || !item.is_diary;
+        let should_try_match = item.search_query.is_none()
+            && (item.action == CardAction::Update
+                || item.target_card_id.is_some()
+                || item.rating.is_some()
+                || !item.is_diary);
 
         let matched = if should_try_match {
             let mut candidate_aliases = enriched.aliases.clone();
@@ -883,6 +884,7 @@ mod tests {
             user_notes: None,
             tags: vec!["sci-fi".into()],
             source_url: None,
+            search_query: None,
             author_or_creator: None,
             year: None,
             is_diary: false,
@@ -915,6 +917,7 @@ mod tests {
             user_notes: Some("Неплохой нуарчик.".into()),
             tags: vec!["нуар".into()],
             source_url: None,
+            search_query: None,
             author_or_creator: None,
             year: None,
             is_diary: false,

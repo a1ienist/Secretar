@@ -143,15 +143,18 @@ impl SecretarPipeline {
 
             let mut saved_cards = Vec::new();
             let mut item_error = None;
-            for item in items {
-                // If an existing card matches, enrich using its canonical title & shelf
-                // (so e.g. a typo movie review still queries Wikipedia as a film).
-                let existing_match = self
-                    .vault
-                    .find_matching_card(item.target_card_id.as_deref(), &item.title, &[])
-                    .await
-                    .ok()
-                    .flatten();
+            for mut item in items {
+                // If an existing card matches (and this is not a fresh article search),
+                // enrich using its canonical title & shelf.
+                let existing_match = if item.search_query.is_none() {
+                    self.vault
+                        .find_matching_card(item.target_card_id.as_deref(), &item.title, &[])
+                        .await
+                        .ok()
+                        .flatten()
+                } else {
+                    None
+                };
 
                 let mut enrich_query_item = item.clone();
                 if let Some(ref existing) = existing_match {
@@ -161,7 +164,69 @@ impl SecretarPipeline {
                         existing.shelf.to_lowercase().contains("дневник");
                 }
 
-                let enriched = self.enricher.enrich(&enrich_query_item).await;
+                let mut enriched = self.enricher.enrich(&enrich_query_item).await;
+
+                // If we fetched real article text, turn it into a structured knowledge digest via LLM.
+                if let Some(full_text) = enriched.full_text.clone() {
+                    if full_text.chars().count() >= 250 {
+                        let article_title = enriched
+                            .title
+                            .as_deref()
+                            .unwrap_or(&enrich_query_item.title);
+                        match self
+                            .llm
+                            .summarize_article(&enrich_query_item.title, article_title, &full_text)
+                            .await
+                        {
+                            Ok(digest) => {
+                                let mut sections = Vec::new();
+                                if !digest.summary.is_empty() {
+                                    sections.push(digest.summary.clone());
+                                }
+                                if !digest.key_points.is_empty() {
+                                    let bullets = digest
+                                        .key_points
+                                        .iter()
+                                        .map(|p| format!("- {p}"))
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                    sections.push(format!("### Ключевые тезисы\n\n{bullets}"));
+                                }
+                                if !digest.structured_markdown.is_empty() {
+                                    sections.push(digest.structured_markdown);
+                                }
+                                if !sections.is_empty() {
+                                    enriched.extract = Some(sections.join("\n\n"));
+                                }
+                                if enriched.short_description.is_none() && !digest.summary.is_empty() {
+                                    enriched.short_description = Some(digest.summary);
+                                }
+                                for tag in digest.tags {
+                                    if !item.tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                                        item.tags.push(tag);
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                warn!(
+                                    title = %article_title,
+                                    error = %err,
+                                    "article digest generation failed; keeping raw fetched extract"
+                                );
+                                if enriched.extract.as_deref().unwrap_or("").trim().is_empty() {
+                                    enriched.extract =
+                                        Some(full_text.chars().take(2000).collect::<String>());
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Clear placeholder LLM notes like "Статья найдена" once we have a real article URL.
+                if item.search_query.is_some() && enriched.source_url.is_some() {
+                    item.user_notes = None;
+                }
+
                 let need_cover = existing_match
                     .as_ref()
                     .and_then(|e| e.cover_rel_path.as_ref())

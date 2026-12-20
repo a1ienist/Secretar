@@ -76,7 +76,7 @@
    model = "qwen-local"
    keep_alive = "0"
    managed_command = "C:\\Games\\Secretar\\tools\\llama\\llama-server.exe"
-   managed_args = ["-m", "C:\\Games\\Secretar\\models\\Qwen3-4B-abliterated-Q4_K_M.gguf", "--host", "127.0.0.1", "--port", "8080", "-ngl", "99", "-c", "4096"]
+   managed_args = ["-m", "C:\\Games\\Secretar\\models\\Qwen3-4B-abliterated-Q4_K_M.gguf", "--host", "127.0.0.1", "--port", "8080", "-ngl", "99", "-c", "8192"]
    health_url = "http://127.0.0.1:8080/health"
    ```
    При таком режиме `secretar-bot` сам запустит `llama-server.exe` перед разбором очереди и **закроет процесс** сразу после окончания.
