@@ -3,7 +3,7 @@ use secretar_core::{InputKind, RuntimeMode};
 use std::error::Error;
 use std::str::FromStr;
 use teloxide::net::Download;
-use teloxide::payloads::{EditMessageReplyMarkupSetters, SendMessageSetters};
+use teloxide::payloads::EditMessageReplyMarkupSetters;
 use teloxide::prelude::*;
 use teloxide::sugar::bot::BotMessagesExt;
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, Me};
@@ -14,26 +14,33 @@ use uuid::Uuid;
 
 type HandlerResult = Result<(), Box<dyn Error + Send + Sync>>;
 
-#[derive(BotCommands, Clone)]
-#[command(rename_rule = "lowercase", description = "Команды Secretar:")]
-pub enum Command {
-    #[command(description = "начать работу")]
-    Start,
-    #[command(description = "показать список команд")]
-    Help,
-    #[command(description = "статус очереди, режима и простоя ПК")]
-    Status,
-    #[command(description = "обработать очередь прямо сейчас")]
-    Process,
-    #[command(description = "режим обработки: idle | instant | manual")]
-    Mode(String),
-    #[command(description = "список полок и количество карточек")]
-    Shelves,
-    #[command(description = "последние карточки (опционально: название полки)")]
-    List(String),
-    #[command(description = "поиск по заголовкам, тегам и тексту")]
-    Find(String),
+#[allow(unreachable_code)]
+mod commands {
+    use teloxide::utils::command::BotCommands;
+
+    #[derive(BotCommands, Clone)]
+    #[command(rename_rule = "lowercase", description = "Команды Secretar:")]
+    pub enum Command {
+        #[command(description = "начать работу")]
+        Start,
+        #[command(description = "показать список команд")]
+        Help,
+        #[command(description = "статус очереди, режима и простоя ПК")]
+        Status,
+        #[command(description = "обработать очередь прямо сейчас")]
+        Process,
+        #[command(description = "режим обработки: idle | instant | manual")]
+        Mode(String),
+        #[command(description = "список полок и количество карточек")]
+        Shelves,
+        #[command(description = "последние карточки (опционально: название полки)")]
+        List(String),
+        #[command(description = "поиск по заголовкам, тегам и тексту")]
+        Find(String),
+    }
 }
+
+pub use commands::Command;
 
 pub fn build_handler(
 ) -> teloxide::dispatching::UpdateHandler<Box<dyn Error + Send + Sync + 'static>> {
