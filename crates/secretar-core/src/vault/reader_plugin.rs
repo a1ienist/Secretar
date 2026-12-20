@@ -3,20 +3,20 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const PLUGIN_ID: &str = "secretar-reader";
-pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v3 */";
+pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v4 */";
 
 const PLUGIN_MANIFEST_JSON: &str = r#"{
   "id": "secretar-reader",
   "name": "Secretar Reader",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "minAppVersion": "1.9.0",
-  "description": "Editorial Liquid Glass reader with highlights-to-article sync, universal formats (EPUB, FB2, MOBI, CBZ, DOCX, ODT, RTF, HTML, TXT/CSV/JSON), and legal open-library search (Project Gutenberg, Internet Archive).",
+  "description": "Editorial Liquid Glass reader with highlights-to-article sync, universal formats (EPUB, FB2, MOBI, CBZ, DOCX, ODT, RTF, HTML, TXT/CSV/JSON), open catalogs, and custom Book/Video library APIs (OPDS, Jellyfin/Emby, Plex, Custom JSON).",
   "author": "Secretar",
   "isDesktopOnly": false
 }
 "#;
 
-const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v3 */
+const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v4 */
 .sr-root {
   display: flex;
   flex-direction: column;
@@ -857,10 +857,23 @@ body.theme-light .sr-pre {
 }
 
 /* =========================================================
-   Two-Tab Import & Legal Open Library Modal
+   Three-Tab Import & Custom Library API Modal + Settings
    ========================================================= */
 .secretar-import-modal {
   padding: 4px 2px;
+}
+
+.sr-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.sr-modal-head h2 {
+  margin: 0;
+  font-size: 1.22rem;
 }
 
 .secretar-import-modal h2 {
@@ -989,10 +1002,149 @@ body.theme-light .sr-pre {
   background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.28) !important;
 }
 
+.sr-lib-dl.is-ghost {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border-color: var(--sg-glass-border, var(--background-modifier-border)) !important;
+  color: var(--text-muted) !important;
+}
+
+.sr-lib-dl.is-ghost:hover {
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: var(--text-normal) !important;
+}
+
+.sr-lib-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .sr-lib-hint {
   font-size: 0.76rem;
   color: var(--text-faint);
   line-height: 1.38;
+}
+
+.sr-cfg-card {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+}
+
+body.theme-light .sr-cfg-card {
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.sr-cfg-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  margin-top: 8px;
+}
+
+.sr-cfg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sr-cfg-field.is-full {
+  grid-column: 1 / -1;
+}
+
+.sr-cfg-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sr-cfg-input,
+.sr-cfg-select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-size: 0.84rem;
+  color: var(--text-normal);
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+}
+
+body.theme-light .sr-cfg-input,
+body.theme-light .sr-cfg-select {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.sr-cfg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sr-cfg-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.sr-cfg-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sr-cfg-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--text-normal);
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.16);
+  border: 1px solid rgba(var(--sg-accent-rgb, 88, 166, 255), 0.36);
+}
+
+.sr-cfg-btn.is-danger {
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.32);
+}
+
+.sr-cfg-code {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-family: var(--font-monospace);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  overflow-x: auto;
+  color: var(--text-muted);
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+}
+
+body.theme-light .sr-cfg-code {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.sr-empty-api {
+  padding: 18px 14px;
+  border-radius: 12px;
+  text-align: center;
+  border: 1px dashed var(--sg-glass-border, var(--background-modifier-border));
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 
 .secretar-import-status {
@@ -1022,11 +1174,12 @@ body.theme-light .sr-pre {
 }
 "#;
 
-const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v3 */
+const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v4 */
 "use strict";
 
-const { Plugin, FileView, Modal, Notice, setIcon, requestUrl } = require("obsidian");
+const { Plugin, PluginSettingTab, Setting, FileView, Modal, Notice, setIcon, requestUrl } = require("obsidian");
 
+const PLUGIN_ID = "secretar-reader";
 const VIEW_TYPE = "secretar-reader-view";
 const SUPPORTED_EXTS = [
   "epub", "fb2", "mobi", "azw", "prc", "cbz",
@@ -2787,44 +2940,658 @@ class SecretarReaderView extends FileView {
   }
 }
 
-/* -------------------- Two-Tab Import & Open-Library Modal -------------------- */
+/* -------------------- Custom Book & Video Library API Connectors -------------------- */
+
+function normalizeBaseUrl(raw) {
+  return String(raw || "").trim().replace(/\/+$/, "");
+}
+
+function buildAuthHeaders(source) {
+  const headers = {};
+  if (!source) return headers;
+  const user = String(source.username || "").trim();
+  const pass = String(source.password || "");
+  if (user) {
+    try {
+      const encoded = btoa(unescape(encodeURIComponent(user + ":" + pass)));
+      headers["Authorization"] = "Basic " + encoded;
+    } catch (_) {
+      headers["Authorization"] = "Basic " + btoa(user + ":" + pass);
+    }
+  }
+  const token = String(source.token || "").trim();
+  if (token) {
+    const colon = token.indexOf(":");
+    if (colon > 0 && /^[A-Za-z0-9-]+$/.test(token.slice(0, colon).trim())) {
+      headers[token.slice(0, colon).trim()] = token.slice(colon + 1).trim();
+    } else if (!headers["Authorization"]) {
+      headers["Authorization"] = /^bearer\s+/i.test(token) ? token : ("Bearer " + token);
+    }
+  }
+  return headers;
+}
+
+function buildSearchUrl(templateUrl, query, defaultQueryParam) {
+  const raw = String(templateUrl || "").trim();
+  if (!raw) return "";
+  const encoded = encodeURIComponent(String(query || "").trim());
+  if (raw.includes("{query}")) return raw.replace(/\{query\}/g, encoded);
+  if (raw.includes("{searchTerms}")) return raw.replace(/\{searchTerms\}/g, encoded);
+  if (!defaultQueryParam || !encoded) return raw;
+  return raw + (raw.includes("?") ? "&" : "?") + encodeURIComponent(defaultQueryParam) + "=" + encoded;
+}
+
+function resolveHttpUrl(baseUrl, href) {
+  const raw = String(href || "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  try {
+    return new URL(raw, baseUrl).toString();
+  } catch (_) {
+    return raw;
+  }
+}
+
+function guessExtFromMimeOrUrl(mime, url) {
+  const m = String(mime || "").toLowerCase();
+  if (m.includes("epub")) return "epub";
+  if (m.includes("fb2") || m.includes("fictionbook")) return "fb2";
+  if (m.includes("pdf")) return "pdf";
+  if (m.includes("mobi") || m.includes("x-mobipocket")) return "mobi";
+  if (m.includes("cbz") || m.includes("comicbook+zip")) return "cbz";
+  if (m.includes("text/plain")) return "txt";
+  const u = String(url || "").split("?")[0].split("#")[0].toLowerCase();
+  for (const ext of ["epub", "fb2.zip", "fb2", "pdf", "mobi", "azw", "cbz", "docx", "odt", "rtf", "txt"]) {
+    if (u.endsWith("." + ext)) return ext;
+  }
+  return "epub";
+}
+
+function pickBestOpdsFormatRank(ext) {
+  const ranks = { epub: 1, fb2: 2, "fb2.zip": 2, pdf: 3, mobi: 4, azw: 4, cbz: 5, txt: 6 };
+  return ranks[ext] || 99;
+}
+
+function parseOpds2Json(data, feedUrl, sourceName, authHeaders) {
+  const pubs = Array.isArray(data && data.publications) ? data.publications : [];
+  const items = [];
+  for (const pub of pubs.slice(0, 12)) {
+    const meta = pub.metadata || {};
+    const links = Array.isArray(pub.links) ? pub.links : [];
+    const images = Array.isArray(pub.images) ? pub.images : [];
+    let best = null;
+    for (const l of links) {
+      const rel = String(l.rel || "").toLowerCase();
+      if (!l.href) continue;
+      if (rel && !rel.includes("acquisition") && rel !== "enclosure" && rel !== "alternate") continue;
+      const ext = guessExtFromMimeOrUrl(l.type, l.href);
+      const rank = pickBestOpdsFormatRank(ext);
+      if (!best || rank < best.rank) best = { url: resolveHttpUrl(feedUrl, l.href), ext, rank };
+    }
+    if (!best) continue;
+    const rawAuthors = Array.isArray(meta.author) ? meta.author : (meta.author ? [meta.author] : []);
+    const author = rawAuthors
+      .map((a) => (typeof a === "string" ? a : (a && a.name ? a.name : "")))
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(", ");
+    const coverHref = images[0] && images[0].href ? resolveHttpUrl(feedUrl, images[0].href) : null;
+    items.push({
+      title: meta.title || "Untitled",
+      author,
+      meta: (sourceName || "OPDS 2.0") + " · " + best.ext.toUpperCase(),
+      dlUrl: best.url,
+      ext: best.ext,
+      coverUrl: coverHref,
+      authHeaders,
+    });
+  }
+  return items;
+}
+
+async function searchOpdsSource(source, query) {
+  const rawUrl = String(source.url || "").trim();
+  if (!rawUrl) return [];
+  const authHeaders = buildAuthHeaders(source);
+  const srcName = source.name || "OPDS";
+
+  let searchUrl = buildSearchUrl(rawUrl, query, "");
+  let usedTemplate = rawUrl.includes("{query}") || rawUrl.includes("{searchTerms}");
+
+  // Fetch initial URL (for OpenSearch auto-discovery or direct feed / OPDS 2.0 JSON).
+  let res = await requestUrl({ url: searchUrl, headers: authHeaders });
+  const ctype = String((res.headers && (res.headers["content-type"] || res.headers["Content-Type"])) || "").toLowerCase();
+  const text = String(res.text || "");
+
+  if (ctype.includes("json") || text.trimStart().startsWith("{")) {
+    let data = res.json || JSON.parse(text);
+    if (!usedTemplate && data && Array.isArray(data.links)) {
+      const sLink = data.links.find((l) => l && l.rel === "search" && l.href);
+      if (sLink && sLink.href) {
+        const nextUrl = buildSearchUrl(resolveHttpUrl(searchUrl, sLink.href), query, "q");
+        if (nextUrl && nextUrl !== searchUrl) {
+          searchUrl = nextUrl;
+          usedTemplate = true;
+          res = await requestUrl({ url: searchUrl, headers: authHeaders });
+          data = res.json || JSON.parse(String(res.text || "{}"));
+        }
+      }
+    }
+    return parseOpds2Json(data, searchUrl, srcName, authHeaders);
+  }
+
+  // OPDS 1.2 Atom XML with optional OpenSearch auto-discovery.
+  let xml = parseXml(text);
+  if (!usedTemplate) {
+    const searchLink = Array.from(xml.querySelectorAll("link")).find((el) => {
+      const rel = (el.getAttribute("rel") || "").toLowerCase();
+      return rel === "search" && el.getAttribute("href");
+    });
+    if (searchLink) {
+      const sType = (searchLink.getAttribute("type") || "").toLowerCase();
+      const sHref = resolveHttpUrl(searchUrl, searchLink.getAttribute("href"));
+      if (sType.includes("opensearchdescription")) {
+        try {
+          const osRes = await requestUrl({ url: sHref, headers: authHeaders });
+          const osXml = parseXml(String(osRes.text || ""));
+          const urlEl = Array.from(osXml.querySelectorAll("Url")).find((u) => {
+            const t = (u.getAttribute("type") || "").toLowerCase();
+            return t.includes("atom") || t.includes("opds") || !t;
+          });
+          const tpl = urlEl && urlEl.getAttribute("template");
+          if (tpl) {
+            searchUrl = buildSearchUrl(resolveHttpUrl(sHref, tpl), query, "q");
+            usedTemplate = true;
+            res = await requestUrl({ url: searchUrl, headers: authHeaders });
+            xml = parseXml(String(res.text || ""));
+          }
+        } catch (_) {}
+      } else if (sHref.includes("{searchTerms}") || sHref.includes("{query}")) {
+        searchUrl = buildSearchUrl(sHref, query, "q");
+        usedTemplate = true;
+        res = await requestUrl({ url: searchUrl, headers: authHeaders });
+        xml = parseXml(String(res.text || ""));
+      }
+    }
+  }
+
+  const entries = Array.from(xml.querySelectorAll("entry"));
+  const qLower = String(query || "").trim().toLowerCase();
+  const items = [];
+  for (const entry of entries) {
+    const title = normalizeChapterLabel(entry.querySelector("title")?.textContent || "Untitled");
+    const authors = Array.from(entry.querySelectorAll("author > name"))
+      .map((el) => normalizeChapterLabel(el.textContent || ""))
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(", ");
+    if (!usedTemplate && qLower) {
+      const hay = (title + " " + authors).toLowerCase();
+      if (!hay.includes(qLower)) continue;
+    }
+
+    let best = null;
+    let coverUrl = null;
+    Array.from(entry.querySelectorAll("link")).forEach((l) => {
+      const rel = (l.getAttribute("rel") || "").toLowerCase();
+      const type = (l.getAttribute("type") || "").toLowerCase();
+      const href = l.getAttribute("href") || "";
+      if (!href) return;
+      const abs = resolveHttpUrl(searchUrl, href);
+      if (rel.includes("image") && !rel.includes("thumbnail") && !coverUrl) {
+        coverUrl = abs;
+      } else if (rel.includes("thumbnail") && !coverUrl) {
+        coverUrl = abs;
+      }
+      if (rel.includes("acquisition") || rel === "enclosure") {
+        const ext = guessExtFromMimeOrUrl(type, abs);
+        const rank = pickBestOpdsFormatRank(ext);
+        if (!best || rank < best.rank) best = { url: abs, ext, rank };
+      }
+    });
+    if (!best) continue;
+    items.push({
+      title,
+      author: authors,
+      meta: srcName + " · " + best.ext.toUpperCase(),
+      dlUrl: best.url,
+      ext: best.ext,
+      coverUrl,
+      authHeaders,
+    });
+    if (items.length >= 12) break;
+  }
+  return items;
+}
+
+async function searchJsonBookSource(source, query) {
+  const url = buildSearchUrl(source.url, query, "q");
+  if (!url) return [];
+  const authHeaders = buildAuthHeaders(source);
+  const res = await requestUrl({ url, headers: Object.assign({ Accept: "application/json" }, authHeaders) });
+  const data = res.json || JSON.parse(String(res.text || "{}"));
+  const list = Array.isArray(data)
+    ? data
+    : (data.items || data.results || data.books || data.data || []);
+  const srcName = source.name || "JSON API";
+  const items = [];
+  for (const row of list.slice(0, 12)) {
+    if (!row || typeof row !== "object") continue;
+    const rawDl = row.download_url || row.file_url || row.epub_url || row.url || row.link || "";
+    if (!rawDl) continue;
+    const dlUrl = resolveHttpUrl(url, rawDl);
+    const ext = row.format
+      ? String(row.format).replace(/^\./, "").toLowerCase()
+      : guessExtFromMimeOrUrl(row.mime_type || row.content_type, dlUrl);
+    const rawAuthors = row.authors || row.author || row.creator || "";
+    const author = Array.isArray(rawAuthors) ? rawAuthors.slice(0, 2).join(", ") : String(rawAuthors);
+    const rawCover = row.cover_url || row.cover || row.image || row.thumbnail || "";
+    const year = row.year ? (" · " + row.year) : "";
+    items.push({
+      title: String(row.title || row.name || "Untitled"),
+      author,
+      meta: srcName + year + " · " + ext.toUpperCase(),
+      dlUrl,
+      ext,
+      coverUrl: rawCover ? resolveHttpUrl(url, rawCover) : null,
+      authHeaders,
+    });
+  }
+  return items;
+}
+
+async function searchJellyfinSource(source, query) {
+  const base = normalizeBaseUrl(source.url);
+  if (!base) return [];
+  const rawToken = String(source.token || "").trim();
+  const headers = buildAuthHeaders(source);
+  if (rawToken && !rawToken.includes(":")) {
+    headers["X-Emby-Token"] = rawToken;
+    delete headers["Authorization"];
+  }
+  headers["Accept"] = "application/json";
+  const url = base + "/Items?SearchTerm=" + encodeURIComponent(String(query || "").trim())
+    + "&Recursive=true&IncludeItemTypes=Movie,Series,Video,Episode&Limit=12&Fields=Overview,ProductionYear,Genres";
+  const res = await requestUrl({ url, headers });
+  const data = res.json || JSON.parse(String(res.text || "{}"));
+  const rows = Array.isArray(data && data.Items) ? data.Items : [];
+  const srcName = source.name || "Jellyfin";
+  return rows.map((it) => {
+    const id = it.Id || "";
+    const isSeries = it.Type === "Series";
+    const coverUrl = id ? (base + "/Items/" + encodeURIComponent(id) + "/Images/Primary?maxWidth=600") : null;
+    const watchUrl = id ? (base + "/web/index.html#!/details?id=" + encodeURIComponent(id)) : base;
+    const tokenQ = rawToken && !rawToken.includes(":") ? ("&api_key=" + encodeURIComponent(rawToken)) : "";
+    const streamUrl = id && !isSeries ? (base + "/Videos/" + encodeURIComponent(id) + "/stream?static=true" + tokenQ) : watchUrl;
+    const genres = Array.isArray(it.Genres) ? it.Genres.slice(0, 3) : [];
+    return {
+      title: String(it.Name || "Untitled"),
+      creator: "",
+      year: it.ProductionYear || null,
+      summary: String(it.Overview || ""),
+      tags: genres,
+      meta: srcName + (it.ProductionYear ? " · " + it.ProductionYear : "") + (it.Type ? " · " + it.Type : ""),
+      coverUrl,
+      watchUrl,
+      streamUrl,
+      shelf: "Фильмы",
+      authHeaders: headers,
+    };
+  });
+}
+
+async function searchPlexSource(source, query) {
+  const base = normalizeBaseUrl(source.url);
+  if (!base) return [];
+  const rawToken = String(source.token || "").trim();
+  const headers = buildAuthHeaders(source);
+  if (rawToken && !rawToken.includes(":")) {
+    headers["X-Plex-Token"] = rawToken;
+    delete headers["Authorization"];
+  }
+  headers["Accept"] = "application/json";
+  const url = base + "/search?query=" + encodeURIComponent(String(query || "").trim());
+  const res = await requestUrl({ url, headers });
+  const data = res.json || JSON.parse(String(res.text || "{}"));
+  const metaList = (data && data.MediaContainer && Array.isArray(data.MediaContainer.Metadata))
+    ? data.MediaContainer.Metadata
+    : [];
+  const srcName = source.name || "Plex";
+  const tokenQ = rawToken && !rawToken.includes(":") ? ("?X-Plex-Token=" + encodeURIComponent(rawToken)) : "";
+  return metaList.slice(0, 12).map((it) => {
+    const thumb = it.thumb ? (resolveHttpUrl(base, it.thumb) + tokenQ) : null;
+    const director = Array.isArray(it.Director) && it.Director[0] ? String(it.Director[0].tag || "") : "";
+    const genres = Array.isArray(it.Genre) ? it.Genre.map((g) => g && g.tag).filter(Boolean).slice(0, 3) : [];
+    const watchUrl = it.key ? resolveHttpUrl(base, it.key) : base;
+    return {
+      title: String(it.title || "Untitled"),
+      creator: director,
+      year: it.year || null,
+      summary: String(it.summary || ""),
+      tags: genres,
+      meta: srcName + (it.year ? " · " + it.year : "") + (it.type ? " · " + it.type : ""),
+      coverUrl: thumb,
+      watchUrl,
+      streamUrl: watchUrl,
+      shelf: "Фильмы",
+      authHeaders: headers,
+    };
+  });
+}
+
+async function searchJsonVideoSource(source, query) {
+  const url = buildSearchUrl(source.url, query, "q");
+  if (!url) return [];
+  const authHeaders = buildAuthHeaders(source);
+  const res = await requestUrl({ url, headers: Object.assign({ Accept: "application/json" }, authHeaders) });
+  const data = res.json || JSON.parse(String(res.text || "{}"));
+  const list = Array.isArray(data)
+    ? data
+    : (data.items || data.results || data.movies || data.videos || data.data || []);
+  const srcName = source.name || "Video API";
+  const items = [];
+  for (const row of list.slice(0, 12)) {
+    if (!row || typeof row !== "object") continue;
+    const title = String(row.title || row.name || "");
+    if (!title) continue;
+    const rawCover = row.cover_url || row.poster || row.poster_url || row.thumbnail || row.image || "";
+    const rawWatch = row.watch_url || row.url || row.link || row.page_url || "";
+    const rawStream = row.stream_url || rawWatch;
+    const year = row.year || null;
+    const creator = String(row.director || row.author || row.channel || row.creator || "");
+    const summary = String(row.summary || row.description || row.overview || "");
+    const tags = Array.isArray(row.genres || row.tags) ? (row.genres || row.tags).map(String).slice(0, 4) : [];
+    const shelf = row.shelf === "Видео" ? "Видео" : "Фильмы";
+    items.push({
+      title,
+      creator,
+      year,
+      summary,
+      tags,
+      meta: srcName + (year ? " · " + year : "") + (creator ? " · " + creator : ""),
+      coverUrl: rawCover ? resolveHttpUrl(url, rawCover) : null,
+      watchUrl: rawWatch ? resolveHttpUrl(url, rawWatch) : "",
+      streamUrl: rawStream ? resolveHttpUrl(url, rawStream) : "",
+      shelf,
+      authHeaders,
+    });
+  }
+  return items;
+}
+
+async function testLibrarySource(source, kind) {
+  const rawUrl = String(source.url || "").trim();
+  if (!rawUrl) throw new Error("Укажи URL источника.");
+  let pingUrl = rawUrl;
+  const headers = buildAuthHeaders(source);
+  const rawToken = String(source.token || "").trim();
+
+  if (kind === "video" && source.type === "jellyfin") {
+    if (rawToken && !rawToken.includes(":")) {
+      headers["X-Emby-Token"] = rawToken;
+      delete headers["Authorization"];
+    }
+    headers["Accept"] = "application/json";
+    pingUrl = normalizeBaseUrl(rawUrl) + "/System/Info/Public";
+  } else if (kind === "video" && source.type === "plex") {
+    if (rawToken && !rawToken.includes(":")) {
+      headers["X-Plex-Token"] = rawToken;
+      delete headers["Authorization"];
+    }
+    headers["Accept"] = "application/json";
+    pingUrl = normalizeBaseUrl(rawUrl) + "/identity";
+  } else {
+    pingUrl = buildSearchUrl(rawUrl, "test", source.type === "json" ? "q" : "");
+  }
+
+  const res = await requestUrl({ url: pingUrl, headers, throw: false });
+  if (res.status < 200 || res.status >= 400) {
+    throw new Error("HTTP " + res.status + " при обращении к " + pingUrl);
+  }
+  return res.status;
+}
+
+/* -------------------- Settings Tab (Custom Book & Video APIs) -------------------- */
+
+class SecretarReaderSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    const { containerEl } = this;
+    containerEl.empty();
+    containerEl.createEl("h2", { text: "Secretar Reader — Библиотеки и API" });
+    containerEl.createDiv({
+      cls: "sr-lib-hint",
+      text: "Все адреса, ключи и токены хранятся строго локально в .obsidian/plugins/secretar-reader/data.json (не попадают в Git и не отправляются никуда, кроме указанных тобой серверов).",
+    });
+
+    new Setting(containerEl)
+      .setName("Project Gutenberg (Gutendex)")
+      .setDesc("Встроенный поиск и скачивание классики из общественного достояния.")
+      .addToggle((t) =>
+        t.setValue(this.plugin.data.enableGutenberg !== false).onChange(async (v) => {
+          this.plugin.data.enableGutenberg = v;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("OpenLibrary / Internet Archive")
+      .setDesc("Встроенный поиск открытых изданий (public domain).")
+      .addToggle((t) =>
+        t.setValue(this.plugin.data.enableOpenLibrary !== false).onChange(async (v) => {
+          this.plugin.data.enableOpenLibrary = v;
+          await this.plugin.saveSettings();
+        })
+      );
+
+    this.renderSourceSection(containerEl, {
+      heading: "Мои книжные библиотеки (API)",
+      desc: "Подключи свой Calibre / Kavita / Komga / OPDS-сервер или собственный JSON API с книгами.",
+      addLabel: "+ Добавить книжную библиотеку",
+      key: "bookSources",
+      kind: "book",
+      types: [
+        { value: "opds", label: "OPDS 1.2 / 2.0" },
+        { value: "json", label: "Custom JSON API" },
+      ],
+      defaultType: "opds",
+      urlPlaceholder: "https://books.example.com/opds или https://api.example.com/search?q={query}",
+    });
+
+    this.renderSourceSection(containerEl, {
+      heading: "Мои видеобиблиотеки (API)",
+      desc: "Подключи Jellyfin / Emby, Plex или собственный JSON API для поиска фильмов и сохранения постеров на полку.",
+      addLabel: "+ Добавить видеобиблиотеку",
+      key: "videoSources",
+      kind: "video",
+      types: [
+        { value: "jellyfin", label: "Jellyfin / Emby" },
+        { value: "plex", label: "Plex" },
+        { value: "json", label: "Custom JSON API" },
+      ],
+      defaultType: "jellyfin",
+      urlPlaceholder: "http://192.168.1.10:8096 или https://video.example.com/api/search?q={query}",
+    });
+
+    containerEl.createEl("h3", { text: "Формат ответа для Custom JSON API" });
+    containerEl.createDiv({
+      cls: "sr-lib-hint",
+      text: "Эндпоинт должен возвращать JSON-массив или объект с полем items / results / books / movies / videos / data. В URL можно использовать плейсхолдер {query}.",
+    });
+    containerEl.createEl("pre", {
+      cls: "sr-cfg-code",
+      text:
+        '// Книги (GET .../search?q={query})\n'
+        + '{ "items": [{ "title": "Book", "author": "Author", "format": "epub", "download_url": "https://.../book.epub", "cover_url": "https://.../cover.jpg" }] }\n\n'
+        + '// Видео (GET .../search?q={query})\n'
+        + '{ "items": [{ "title": "Movie", "director": "Name", "year": 1997, "summary": "...", "cover_url": "https://.../poster.jpg", "watch_url": "https://.../watch/1", "shelf": "Фильмы" }] }',
+    });
+  }
+
+  renderSourceSection(containerEl, cfg) {
+    new Setting(containerEl).setName(cfg.heading).setDesc(cfg.desc).setHeading();
+    if (!Array.isArray(this.plugin.data[cfg.key])) this.plugin.data[cfg.key] = [];
+    const list = this.plugin.data[cfg.key];
+
+    list.forEach((src, idx) => {
+      const card = containerEl.createDiv({ cls: "sr-cfg-card" });
+      const head = card.createDiv({ cls: "sr-cfg-head" });
+      const toggleLabel = head.createEl("label", { cls: "sr-cfg-toggle" });
+      const enabledChk = toggleLabel.createEl("input", { type: "checkbox" });
+      enabledChk.checked = src.enabled !== false;
+      toggleLabel.createSpan({ text: src.name || (cfg.kind === "book" ? "Книжный источник" : "Видеоисточник") });
+      enabledChk.addEventListener("change", () => {
+        src.enabled = enabledChk.checked;
+        this.plugin.saveSettings();
+      });
+
+      const actions = head.createDiv({ cls: "sr-cfg-actions" });
+      const testBtn = actions.createEl("button", { cls: "sr-cfg-btn", text: "Проверить" });
+      testBtn.addEventListener("click", async () => {
+        testBtn.disabled = true;
+        testBtn.setText("Проверка…");
+        try {
+          const status = await testLibrarySource(src, cfg.kind);
+          new Notice("OK (" + status + "): " + (src.name || src.url));
+        } catch (err) {
+          new Notice("Ошибка: " + String(err && err.message ? err.message : err), 6000);
+        } finally {
+          testBtn.disabled = false;
+          testBtn.setText("Проверить");
+        }
+      });
+
+      const delBtn = actions.createEl("button", { cls: "sr-cfg-btn is-danger", text: "Удалить" });
+      delBtn.addEventListener("click", async () => {
+        list.splice(idx, 1);
+        await this.plugin.saveSettings();
+        this.display();
+      });
+
+      const grid = card.createDiv({ cls: "sr-cfg-grid" });
+
+      const addInput = (label, value, placeholder, onChange, full = false, type = "text") => {
+        const f = grid.createDiv({ cls: "sr-cfg-field" + (full ? " is-full" : "") });
+        f.createDiv({ cls: "sr-cfg-label", text: label });
+        const inp = f.createEl("input", { cls: "sr-cfg-input", type, placeholder });
+        inp.value = value || "";
+        inp.addEventListener("change", () => {
+          onChange(inp.value.trim());
+          this.plugin.saveSettings();
+        });
+        return inp;
+      };
+
+      addInput("Название", src.name, "Моя библиотека", (v) => { src.name = v; });
+
+      const typeField = grid.createDiv({ cls: "sr-cfg-field" });
+      typeField.createDiv({ cls: "sr-cfg-label", text: "Протокол" });
+      const sel = typeField.createEl("select", { cls: "sr-cfg-select" });
+      cfg.types.forEach((t) => {
+        const opt = sel.createEl("option", { text: t.label, value: t.value });
+        if ((src.type || cfg.defaultType) === t.value) opt.selected = true;
+      });
+      sel.addEventListener("change", () => {
+        src.type = sel.value;
+        this.plugin.saveSettings();
+      });
+
+      addInput("URL / шаблон поиска", src.url, cfg.urlPlaceholder, (v) => { src.url = v; }, true);
+      addInput(
+        "API Key / Token (или Header-Name: value)",
+        src.token,
+        "Опционально",
+        (v) => { src.token = v; },
+        true,
+        "password"
+      );
+
+      if (cfg.kind === "book") {
+        addInput("Логин (Basic Auth)", src.username, "Опционально", (v) => { src.username = v; });
+        addInput("Пароль (Basic Auth)", src.password, "Опционально", (v) => { src.password = v; }, false, "password");
+      }
+    });
+
+    new Setting(containerEl).addButton((btn) =>
+      btn.setButtonText(cfg.addLabel).setCta().onClick(async () => {
+        list.push({
+          id: "src-" + Math.random().toString(16).slice(2, 10),
+          name: "",
+          type: cfg.defaultType,
+          url: "",
+          token: "",
+          username: "",
+          password: "",
+          enabled: true,
+        });
+        await this.plugin.saveSettings();
+        this.display();
+      })
+    );
+  }
+}
+
+/* -------------------- Three-Tab Import & Custom Library Modal -------------------- */
 
 class SecretarImportModal extends Modal {
-  constructor(app, plugin) {
+  constructor(app, plugin, initialTab = "local") {
     super(app);
     this.plugin = plugin;
     this.selectedShelf = "Книги";
     this.openAfter = true;
-    this.activeTab = "local";
+    this.activeTab = initialTab || "local";
+  }
+
+  openApiSettings() {
+    this.close();
+    if (this.app.setting && typeof this.app.setting.open === "function") {
+      this.app.setting.open();
+      this.app.setting.openTabById(PLUGIN_ID);
+    } else {
+      new Notice("Открой Настройки → Secretar Reader для подключения API.");
+    }
   }
 
   onOpen() {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("secretar-import-modal");
-    contentEl.createEl("h2", { text: "Добавить книгу или документ" });
+
+    const head = contentEl.createDiv({ cls: "sr-modal-head" });
+    head.createEl("h2", { text: "Библиотека и импорт" });
+    const cfgBtn = head.createEl("button", { cls: "sr-lib-dl is-ghost", text: "Настроить API" });
+    cfgBtn.addEventListener("click", () => this.openApiSettings());
 
     const tabs = contentEl.createDiv({ cls: "sr-seg sr-modal-tabs" });
-    this.tabLocal = tabs.createEl("button", { cls: "sr-seg-btn is-active", text: "С диска" });
-    this.tabLib = tabs.createEl("button", { cls: "sr-seg-btn", text: "Открытые библиотеки" });
+    this.tabLocal = tabs.createEl("button", { cls: "sr-seg-btn", text: "С диска" });
+    this.tabBooks = tabs.createEl("button", { cls: "sr-seg-btn", text: "Книги (API)" });
+    this.tabVideo = tabs.createEl("button", { cls: "sr-seg-btn", text: "Видео (API)" });
 
     this.bodyEl = contentEl.createDiv();
     this.statusEl = contentEl.createDiv({ cls: "secretar-import-status" });
 
     this.tabLocal.addEventListener("click", () => this.renderTab("local"));
-    this.tabLib.addEventListener("click", () => this.renderTab("library"));
-    this.renderTab("local");
+    this.tabBooks.addEventListener("click", () => this.renderTab("books"));
+    this.tabVideo.addEventListener("click", () => this.renderTab("video"));
+    this.renderTab(this.activeTab);
   }
 
   renderTab(tab) {
     this.activeTab = tab;
     this.tabLocal.toggleClass("is-active", tab === "local");
-    this.tabLib.toggleClass("is-active", tab === "library");
+    this.tabBooks.toggleClass("is-active", tab === "books");
+    this.tabVideo.toggleClass("is-active", tab === "video");
     this.bodyEl.empty();
     this.statusEl.setText("");
 
     if (tab === "local") {
       this.renderLocalTab();
+    } else if (tab === "video") {
+      this.renderVideoApiTab();
     } else {
       this.renderLibraryTab();
     }
@@ -2870,9 +3637,17 @@ class SecretarImportModal extends Modal {
   }
 
   renderLibraryTab() {
+    const customBooks = (this.plugin.data.bookSources || []).filter((s) => s && s.enabled !== false && s.url);
+    const activeNames = [];
+    customBooks.forEach((s) => activeNames.push(s.name || (s.type === "json" ? "JSON API" : "OPDS")));
+    if (this.plugin.data.enableGutenberg !== false) activeNames.push("Gutenberg");
+    if (this.plugin.data.enableOpenLibrary !== false) activeNames.push("OpenLibrary");
+
     this.bodyEl.createDiv({
       cls: "sr-lib-hint",
-      text: "Легальный поиск и скачивание в 1 клик из открытых библиотек: Project Gutenberg (Gutendex) и OpenLibrary / Internet Archive (общественное достояние).",
+      text: activeNames.length
+        ? ("Источники: " + activeNames.join(", ") + ". Свои OPDS/JSON серверы можно добавить через «Настроить API».")
+        : "Все источники книг выключены. Включи их или добавь свой сервер в «Настроить API».",
     });
 
     const row = this.bodyEl.createDiv({ cls: "sr-lib-search-row" });
@@ -2888,56 +3663,72 @@ class SecretarImportModal extends Modal {
       const q = queryInput.value.trim();
       if (!q) return;
       resultsEl.empty();
-      this.statusEl.setText("Ищу в Project Gutenberg и OpenLibrary…");
+      this.statusEl.setText("Ищу книги в подключённых библиотеках…");
       const items = [];
 
-      // 1. Project Gutenberg via Gutendex
-      try {
-        const res = await requestUrl({ url: "https://gutendex.com/books/?search=" + encodeURIComponent(q) });
-        const data = res.json || JSON.parse(res.text);
-        for (const b of (data.results || []).slice(0, 6)) {
-          const fmts = b.formats || {};
-          const dlUrl = fmts["application/epub+zip"] || fmts["text/plain; charset=utf-8"] || fmts["text/plain"];
-          const ext = fmts["application/epub+zip"] ? "epub" : "txt";
-          if (!dlUrl) continue;
-          const authors = (b.authors || []).map((a) => a.name).slice(0, 2).join(", ");
-          const langs = (b.languages || []).join(", ").toUpperCase();
-          items.push({
-            title: b.title || "Untitled",
-            author: authors,
-            meta: "Gutenberg" + (langs ? " · " + langs : "") + " · " + ext.toUpperCase(),
-            dlUrl,
-            ext,
-            coverUrl: fmts["image/jpeg"] || null,
-          });
+      // 1. User-configured OPDS / Custom JSON book sources
+      for (const src of customBooks) {
+        try {
+          const found = src.type === "json"
+            ? await searchJsonBookSource(src, q)
+            : await searchOpdsSource(src, q);
+          items.push(...found);
+        } catch (err) {
+          new Notice("Ошибка " + (src.name || "API") + ": " + String(err && err.message ? err.message : err), 4500);
         }
-      } catch (_) {}
+      }
 
-      // 2. OpenLibrary / Internet Archive (public-domain / open-access only)
-      try {
-        const url = "https://openlibrary.org/search.json?q=" + encodeURIComponent(q)
-          + "&limit=8&fields=title,author_name,first_publish_year,ia,ebook_access,cover_i";
-        const res = await requestUrl({ url });
-        const data = res.json || JSON.parse(res.text);
-        for (const d of (data.docs || [])) {
-          if (d.ebook_access !== "public" || !Array.isArray(d.ia) || d.ia.length === 0) continue;
-          const ia = d.ia[0];
-          const authors = Array.isArray(d.author_name) ? d.author_name.slice(0, 2).join(", ") : "";
-          items.push({
-            title: d.title || "Untitled",
-            author: authors,
-            meta: "Archive.org" + (d.first_publish_year ? " · " + d.first_publish_year : "") + " · EPUB",
-            dlUrl: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".epub",
-            fallbackPdf: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".pdf",
-            ext: "epub",
-            coverUrl: d.cover_i ? ("https://covers.openlibrary.org/b/id/" + d.cover_i + "-L.jpg") : null,
-          });
-          if (items.length >= 12) break;
-        }
-      } catch (_) {}
+      // 2. Project Gutenberg via Gutendex (built-in)
+      if (this.plugin.data.enableGutenberg !== false) {
+        try {
+          const res = await requestUrl({ url: "https://gutendex.com/books/?search=" + encodeURIComponent(q) });
+          const data = res.json || JSON.parse(res.text);
+          for (const b of (data.results || []).slice(0, 6)) {
+            const fmts = b.formats || {};
+            const dlUrl = fmts["application/epub+zip"] || fmts["text/plain; charset=utf-8"] || fmts["text/plain"];
+            const ext = fmts["application/epub+zip"] ? "epub" : "txt";
+            if (!dlUrl) continue;
+            const authors = (b.authors || []).map((a) => a.name).slice(0, 2).join(", ");
+            const langs = (b.languages || []).join(", ").toUpperCase();
+            items.push({
+              title: b.title || "Untitled",
+              author: authors,
+              meta: "Gutenberg" + (langs ? " · " + langs : "") + " · " + ext.toUpperCase(),
+              dlUrl,
+              ext,
+              coverUrl: fmts["image/jpeg"] || null,
+            });
+          }
+        } catch (_) {}
+      }
+
+      // 3. OpenLibrary / Internet Archive (built-in public domain)
+      if (this.plugin.data.enableOpenLibrary !== false) {
+        try {
+          const url = "https://openlibrary.org/search.json?q=" + encodeURIComponent(q)
+            + "&limit=8&fields=title,author_name,first_publish_year,ia,ebook_access,cover_i";
+          const res = await requestUrl({ url });
+          const data = res.json || JSON.parse(res.text);
+          for (const d of (data.docs || [])) {
+            if (d.ebook_access !== "public" || !Array.isArray(d.ia) || d.ia.length === 0) continue;
+            const ia = d.ia[0];
+            const authors = Array.isArray(d.author_name) ? d.author_name.slice(0, 2).join(", ") : "";
+            items.push({
+              title: d.title || "Untitled",
+              author: authors,
+              meta: "Archive.org" + (d.first_publish_year ? " · " + d.first_publish_year : "") + " · EPUB",
+              dlUrl: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".epub",
+              fallbackPdf: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".pdf",
+              ext: "epub",
+              coverUrl: d.cover_i ? ("https://covers.openlibrary.org/b/id/" + d.cover_i + "-L.jpg") : null,
+            });
+            if (items.length >= 18) break;
+          }
+        } catch (_) {}
+      }
 
       if (items.length === 0) {
-        this.statusEl.setText("Ничего не найдено в открытых библиотеках. Попробуй латинское название или автора.");
+        this.statusEl.setText("Ничего не найдено. Проверь запрос или настройки источников в «Настроить API».");
         return;
       }
 
@@ -2961,23 +3752,169 @@ class SecretarImportModal extends Modal {
     queryInput.focus();
   }
 
+  renderVideoApiTab() {
+    const customVideos = (this.plugin.data.videoSources || []).filter((s) => s && s.enabled !== false && s.url);
+    if (customVideos.length === 0) {
+      const box = this.bodyEl.createDiv({ cls: "sr-empty-api" });
+      box.createDiv({
+        text: "Видеобиблиотеки ещё не подключены. Добавь Jellyfin / Emby, Plex или свой JSON API в настройках плагина.",
+      });
+      const btn = box.createEl("button", { cls: "sr-lib-dl", text: "Открыть настройки API" });
+      btn.addEventListener("click", () => this.openApiSettings());
+      return;
+    }
+
+    const activeNames = customVideos.map((s) => s.name || s.type || "Video API");
+    this.bodyEl.createDiv({
+      cls: "sr-lib-hint",
+      text: "Источники видео: " + activeNames.join(", ") + ". Можно сохранить постер и описание на полку или открыть просмотр.",
+    });
+
+    const row = this.bodyEl.createDiv({ cls: "sr-lib-search-row" });
+    const queryInput = row.createEl("input", {
+      cls: "sr-lib-input",
+      type: "search",
+      placeholder: "Название фильма, сериала или видео…",
+    });
+    const searchBtn = row.createEl("button", { cls: "sr-lib-dl", text: "Найти" });
+    const resultsEl = this.bodyEl.createDiv({ cls: "sr-lib-results" });
+
+    const doSearch = async () => {
+      const q = queryInput.value.trim();
+      if (!q) return;
+      resultsEl.empty();
+      this.statusEl.setText("Ищу видео в подключённых библиотеках…");
+      const items = [];
+      for (const src of customVideos) {
+        try {
+          let found = [];
+          if (src.type === "jellyfin") found = await searchJellyfinSource(src, q);
+          else if (src.type === "plex") found = await searchPlexSource(src, q);
+          else found = await searchJsonVideoSource(src, q);
+          items.push(...found);
+        } catch (err) {
+          new Notice("Ошибка " + (src.name || "API") + ": " + String(err && err.message ? err.message : err), 4500);
+        }
+      }
+
+      if (items.length === 0) {
+        this.statusEl.setText("Ничего не найдено в подключённых видеобиблиотеках.");
+        return;
+      }
+
+      this.statusEl.setText("Найдено записей: " + items.length);
+      for (const item of items) {
+        const card = resultsEl.createDiv({ cls: "sr-lib-item" });
+        const info = card.createDiv({ cls: "sr-lib-info" });
+        info.createDiv({ cls: "sr-lib-title", text: item.title });
+        info.createDiv({ cls: "sr-lib-sub", text: item.meta || "" });
+
+        const actions = card.createDiv({ cls: "sr-lib-actions" });
+        const saveBtn = actions.createEl("button", { cls: "sr-lib-dl", text: "На полку" });
+        saveBtn.addEventListener("click", async () => {
+          await this.saveVideoToShelf(item, saveBtn);
+        });
+        const openUrl = item.watchUrl || item.streamUrl;
+        if (openUrl) {
+          const watchBtn = actions.createEl("button", { cls: "sr-lib-dl is-ghost", text: "Смотреть" });
+          watchBtn.addEventListener("click", () => window.open(openUrl, "_blank"));
+        }
+      }
+    };
+
+    searchBtn.addEventListener("click", doSearch);
+    queryInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") doSearch();
+    });
+    queryInput.focus();
+  }
+
+  async saveVideoToShelf(item, btn) {
+    try {
+      btn.disabled = true;
+      btn.setText("Сохраняю…");
+      const shelf = item.shelf || "Фильмы";
+      const stem = sanitizeFilename(item.title);
+      const adapter = this.app.vault.adapter;
+      await this.ensureFolder("assets");
+      await this.ensureFolder(shelf);
+
+      let coverRel = "";
+      if (item.coverUrl) {
+        try {
+          const cRes = await requestUrl({ url: item.coverUrl, headers: item.authHeaders || {} });
+          if (cRes.status >= 200 && cRes.status < 300 && cRes.arrayBuffer && cRes.arrayBuffer.byteLength > 400) {
+            const ctype = String((cRes.headers && (cRes.headers["content-type"] || cRes.headers["Content-Type"])) || "").toLowerCase();
+            const ext = ctype.includes("png") ? "png" : ctype.includes("webp") ? "webp" : "jpg";
+            const rand = Math.random().toString(16).slice(2, 8);
+            coverRel = "assets/" + stem + "-" + rand + "." + ext;
+            await adapter.writeBinary(coverRel, cRes.arrayBuffer);
+          }
+        } catch (_) {}
+      }
+
+      const cardId = Math.random().toString(16).slice(2, 10);
+      const today = new Date().toISOString().slice(0, 10);
+      const itemType = shelf === "Видео" ? "video" : "movie";
+      const status = "хочу посмотреть";
+      const esc = (s) => String(s || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      const tags = Array.isArray(item.tags) && item.tags.length ? item.tags : ["imported"];
+
+      let md = "---\n";
+      md += 'id: "' + cardId + '"\n';
+      md += 'title: "' + esc(item.title) + '"\n';
+      md += 'shelf: "' + shelf + '"\n';
+      md += 'type: "' + itemType + '"\n';
+      md += 'status: "' + status + '"\n';
+      md += "created: " + today + "\n";
+      md += 'source_url: "' + esc(item.watchUrl || item.streamUrl || "") + '"\n';
+      md += 'cover: "' + esc(coverRel) + '"\n';
+      if (item.creator) md += 'author_or_creator: "' + esc(item.creator) + '"\n';
+      if (item.year) md += "year: " + Number(item.year) + "\n";
+      if (item.summary) md += 'summary: "' + esc(item.summary.replace(/\s+/g, " ").slice(0, 220)) + '"\n';
+      md += "tags:\n" + tags.map((t) => "  - " + String(t).toLowerCase().replace(/\s+/g, "-")).join("\n") + "\n";
+      md += "aliases: []\n---\n\n";
+      md += "# " + item.title + "\n\n";
+      if (coverRel) md += "![[" + coverRel + "|280]]\n\n";
+      md += "> [!info] Карточка\n";
+      md += "> - **Полка:** " + shelf + "\n";
+      md += "> - **Статус:** 📌 " + status + "\n";
+      if (item.creator) md += "> - **Автор / Режиссёр:** " + item.creator + "\n";
+      if (item.year) md += "> - **Год:** " + item.year + "\n";
+      if (item.watchUrl || item.streamUrl) md += "> - **Смотреть:** [Открыть](" + (item.watchUrl || item.streamUrl) + ")\n";
+      md += "\n";
+      if (item.summary) md += "## Описание\n\n" + item.summary + "\n";
+
+      const cardPath = await this.uniquePath(shelf, stem, "md");
+      const created = await this.app.vault.create(cardPath, md);
+      new Notice("Добавлено на полку «" + shelf + "»: " + item.title);
+      this.close();
+      await this.app.workspace.getLeaf("tab").openFile(created);
+    } catch (err) {
+      btn.disabled = false;
+      btn.setText("На полку");
+      this.statusEl.setText("Ошибка сохранения: " + String(err && err.message ? err.message : err));
+    }
+  }
+
   async downloadAndOpenBook(item, btn) {
     try {
       btn.disabled = true;
       btn.setText("Загрузка…");
       this.statusEl.setText("Скачиваю «" + item.title + "»…");
 
+      const reqHeaders = item.authHeaders || {};
       let ext = item.ext;
       let bytes = null;
       try {
-        const res = await requestUrl({ url: item.dlUrl });
+        const res = await requestUrl({ url: item.dlUrl, headers: reqHeaders });
         if (res.status >= 200 && res.status < 300 && res.arrayBuffer && res.arrayBuffer.byteLength > 500) {
           bytes = new Uint8Array(res.arrayBuffer);
         }
       } catch (_) {}
 
       if (!bytes && item.fallbackPdf) {
-        const res2 = await requestUrl({ url: item.fallbackPdf });
+        const res2 = await requestUrl({ url: item.fallbackPdf, headers: reqHeaders });
         if (res2.status >= 200 && res2.status < 300 && res2.arrayBuffer && res2.arrayBuffer.byteLength > 500) {
           bytes = new Uint8Array(res2.arrayBuffer);
           ext = "pdf";
@@ -2989,7 +3926,7 @@ class SecretarImportModal extends Modal {
       let coverExt = "jpg";
       if (item.coverUrl) {
         try {
-          const cRes = await requestUrl({ url: item.coverUrl });
+          const cRes = await requestUrl({ url: item.coverUrl, headers: reqHeaders });
           if (cRes.status >= 200 && cRes.status < 300 && cRes.arrayBuffer && cRes.arrayBuffer.byteLength > 400) {
             coverBytes = new Uint8Array(cRes.arrayBuffer);
           }
@@ -3143,22 +4080,41 @@ class SecretarImportModal extends Modal {
 class SecretarReaderPlugin extends Plugin {
   async onload() {
     this.data = Object.assign(
-      { fontSize: 19, fontFamily: "serif", width: "normal", progress: {}, highlights: {} },
+      {
+        fontSize: 19,
+        fontFamily: "serif",
+        width: "normal",
+        progress: {},
+        highlights: {},
+        enableGutenberg: true,
+        enableOpenLibrary: true,
+        bookSources: [],
+        videoSources: [],
+      },
       (await this.loadData()) || {}
     );
     if (!this.data.highlights) this.data.highlights = {};
+    if (!Array.isArray(this.data.bookSources)) this.data.bookSources = [];
+    if (!Array.isArray(this.data.videoSources)) this.data.videoSources = [];
 
     this.registerView(VIEW_TYPE, (leaf) => new SecretarReaderView(leaf, this));
     this.registerExtensions(SUPPORTED_EXTS, VIEW_TYPE);
+    this.addSettingTab(new SecretarReaderSettingTab(this.app, this));
 
     this.addRibbonIcon("book-open", "Secretar: Закинуть книгу или файл", () => {
-      new SecretarImportModal(this.app, this).open();
+      new SecretarImportModal(this.app, this, "local").open();
     });
 
     this.addCommand({
       id: "secretar-import-file",
       name: "Закинуть книгу или открыть библиотеку",
-      callback: () => new SecretarImportModal(this.app, this).open(),
+      callback: () => new SecretarImportModal(this.app, this, "local").open(),
+    });
+
+    this.addCommand({
+      id: "secretar-search-video",
+      name: "Поиск по видеобиблиотеке (API)",
+      callback: () => new SecretarImportModal(this.app, this, "video").open(),
     });
 
     this.registerDomEvent(document, "click", (ev) => {
@@ -3166,7 +4122,7 @@ class SecretarReaderPlugin extends Plugin {
       if (link) {
         ev.preventDefault();
         ev.stopPropagation();
-        new SecretarImportModal(this.app, this).open();
+        new SecretarImportModal(this.app, this, "local").open();
       }
     });
   }
@@ -3295,9 +4251,10 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(pdir.join("manifest.json")).unwrap())
                 .unwrap();
         assert_eq!(manifest["id"].as_str(), Some(PLUGIN_ID));
-        assert_eq!(manifest["version"].as_str(), Some("1.2.0"));
+        assert_eq!(manifest["version"].as_str(), Some("1.3.0"));
 
         let main_js = std::fs::read_to_string(pdir.join("main.js")).unwrap();
+        assert!(main_js.starts_with("/* secretar-reader-v4 */"));
         assert!(main_js.starts_with(PLUGIN_VERSION_MARKER));
         assert!(main_js.contains("parseMobi"));
         assert!(main_js.contains("parseRtf"));
@@ -3305,6 +4262,10 @@ mod tests {
         assert!(main_js.contains("syncHighlightToCard"));
         assert!(main_js.contains("gutendex.com"));
         assert!(main_js.contains("openlibrary.org"));
+        assert!(main_js.contains("SecretarReaderSettingTab"));
+        assert!(main_js.contains("searchOpdsSource"));
+        assert!(main_js.contains("searchJellyfinSource"));
+        assert!(main_js.contains("searchJsonVideoSource"));
 
         let list: Vec<String> = serde_json::from_str(
             &std::fs::read_to_string(obsidian.join("community-plugins.json")).unwrap(),
