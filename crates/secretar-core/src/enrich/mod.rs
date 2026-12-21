@@ -79,12 +79,54 @@ struct WikiLanglink {
 
 #[derive(Deserialize)]
 struct WikiSummaryResponse {
+    #[serde(rename = "type", default)]
+    page_type: Option<String>,
     title: Option<String>,
     description: Option<String>,
     extract: Option<String>,
     originalimage: Option<WikiImage>,
     thumbnail: Option<WikiImage>,
     content_urls: Option<WikiContentUrls>,
+}
+
+#[derive(Clone, Deserialize)]
+struct ShikimoriAnimeHit {
+    id: u64,
+    #[serde(default)]
+    name: String,
+    russian: Option<String>,
+    #[serde(default)]
+    url: String,
+    aired_on: Option<String>,
+    kind: Option<String>,
+    image: Option<ShikimoriImage>,
+}
+
+#[derive(Deserialize)]
+struct ShikimoriAnimeDetail {
+    #[serde(default)]
+    name: String,
+    russian: Option<String>,
+    #[serde(default)]
+    english: Vec<Option<String>>,
+    #[serde(default)]
+    url: String,
+    aired_on: Option<String>,
+    kind: Option<String>,
+    description: Option<String>,
+    image: Option<ShikimoriImage>,
+    #[serde(default)]
+    studios: Vec<ShikimoriStudio>,
+}
+
+#[derive(Clone, Deserialize)]
+struct ShikimoriImage {
+    original: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ShikimoriStudio {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -806,6 +848,15 @@ impl HybridEnricher {
             return None;
         }
         let summary: WikiSummaryResponse = resp.json().await.ok()?;
+        if summary.page_type.as_deref() == Some("disambiguation")
+            || summary
+                .description
+                .as_deref()
+                .map(is_disambiguation_desc)
+                .unwrap_or(false)
+        {
+            return None;
+        }
         Some(parse_wiki_summary(summary, user_query))
     }
 
@@ -848,7 +899,7 @@ impl HybridEnricher {
         }
 
         let mut best: Option<(i32, usize, String, EnrichedMetadata)> = None;
-        let mut fallback_cover: Option<String> = None;
+        let mut runner_covers: Vec<(String, String)> = Vec::new();
         for (rank, hit) in candidates.into_iter().enumerate() {
             let title = hit.title;
             let Some(meta) = self.wiki_fetch_summary(lang, &title, target_title).await else {
@@ -910,10 +961,8 @@ impl HybridEnricher {
                 WikiLookupMode::General => {}
             }
 
-            if fallback_cover.is_none() {
-                if let Some(ref img) = meta.cover_url {
-                    fallback_cover = Some(img.clone());
-                }
+            if let Some(ref img) = meta.cover_url {
+                runner_covers.push((clean_wiki_title(&title), img.clone()));
             }
 
             let is_better = match &best {
@@ -929,9 +978,185 @@ impl HybridEnricher {
 
         best.map(|(_, _, t, mut m)| {
             if m.cover_url.is_none() {
-                m.cover_url = fallback_cover;
+                let win_clean = clean_wiki_title(&t);
+                let win_norm = normalize_match_text(&win_clean);
+                for (runner_clean, img) in runner_covers {
+                    let runner_norm = normalize_match_text(&runner_clean);
+                    if runner_norm == win_norm
+                        || query_relevance_score(&runner_clean, &win_clean) >= 2
+                    {
+                        m.cover_url = Some(img);
+                        break;
+                    }
+                }
             }
             (t, m)
+        })
+    }
+
+    async fn enrich_anime_shikimori(
+        &self,
+        title: &str,
+        original_title: Option<&str>,
+        is_explicit_anime: bool,
+        lang: AppLanguage,
+    ) -> Option<EnrichedMetadata> {
+        let mut queries = vec![title.trim().to_string()];
+        if let Some(orig) = original_title.map(str::trim).filter(|t| !t.is_empty()) {
+            if !queries.iter().any(|q| q.eq_ignore_ascii_case(orig)) {
+                queries.push(orig.to_string());
+            }
+        }
+
+        let mut matched: Option<ShikimoriAnimeHit> = None;
+        let mut matched_query = String::new();
+        for q in queries {
+            if q.is_empty() {
+                continue;
+            }
+            let api = format!(
+                "https://shikimori.one/api/animes?search={}&limit=5",
+                percent_encode(&q)
+            );
+            let Ok(resp) = self.client.get(&api).send().await else {
+                continue;
+            };
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(hits) = resp.json::<Vec<ShikimoriAnimeHit>>().await else {
+                continue;
+            };
+            if let Some(hit) = pick_matching_shikimori_anime(hits, &q, is_explicit_anime) {
+                matched_query = q;
+                matched = Some(hit);
+                break;
+            }
+        }
+
+        let hit = matched?;
+        let detail_url = format!("https://shikimori.one/api/animes/{}", hit.id);
+        let detail: Option<ShikimoriAnimeDetail> = match self.client.get(&detail_url).send().await {
+            Ok(resp) if resp.status().is_success() => resp.json().await.ok(),
+            _ => None,
+        };
+
+        let (name, russian, english, url_path, aired_on, kind, desc_raw, img_rel, studios) =
+            if let Some(d) = detail {
+                (
+                    d.name,
+                    d.russian,
+                    d.english,
+                    d.url,
+                    d.aired_on,
+                    d.kind,
+                    d.description,
+                    d.image.and_then(|i| i.original),
+                    d.studios.into_iter().map(|s| s.name).collect::<Vec<_>>(),
+                )
+            } else {
+                (
+                    hit.name,
+                    hit.russian,
+                    Vec::new(),
+                    hit.url,
+                    hit.aired_on,
+                    hit.kind,
+                    None,
+                    hit.image.and_then(|i| i.original),
+                    Vec::new(),
+                )
+            };
+
+        let ru_title = russian
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let en_title = english
+            .iter()
+            .flatten()
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty());
+        let display_title = match lang {
+            AppLanguage::Ru => ru_title
+                .or(en_title)
+                .or_else(|| (!name.trim().is_empty()).then_some(name.trim())),
+            AppLanguage::En => en_title
+                .or_else(|| (!name.trim().is_empty()).then_some(name.trim()))
+                .or(ru_title),
+        }
+        .map(str::to_string)?;
+
+        let year = aired_on
+            .as_deref()
+            .and_then(|d| d.get(0..4))
+            .and_then(|y| y.parse::<u16>().ok());
+        let kind_label = match (kind.as_deref(), lang) {
+            (Some("movie"), AppLanguage::Ru) => "аниме-фильм",
+            (Some("ova") | Some("ona"), AppLanguage::Ru) => "аниме (OVA/ONA)",
+            (_, AppLanguage::Ru) => "аниме-сериал",
+            (Some("movie"), AppLanguage::En) => "Anime film",
+            (Some("ova") | Some("ona"), AppLanguage::En) => "Anime (OVA/ONA)",
+            (_, AppLanguage::En) => "Anime series",
+        };
+        let short_desc = match year {
+            Some(y) => format!("{kind_label} ({y})"),
+            None => kind_label.to_string(),
+        };
+
+        let extract = desc_raw
+            .as_deref()
+            .map(strip_shikimori_bbcode)
+            .filter(|s| !s.is_empty());
+        let cover_url = img_rel.map(|rel| {
+            let clean = strip_tracking_query(&rel);
+            if clean.starts_with("http://") || clean.starts_with("https://") {
+                clean
+            } else {
+                format!("https://shikimori.one{clean}")
+            }
+        });
+        let source_url = if url_path.trim().is_empty() {
+            None
+        } else if url_path.starts_with("http") {
+            Some(url_path)
+        } else {
+            Some(format!("https://shikimori.one{url_path}"))
+        };
+        let author_or_creator = (!studios.is_empty()).then(|| studios.join(", "));
+
+        let mut aliases = Vec::new();
+        for cand in [
+            Some(title.trim()),
+            original_title.map(str::trim),
+            Some(matched_query.trim()),
+            ru_title,
+            en_title,
+            Some(name.trim()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !cand.is_empty()
+                && !cand.eq_ignore_ascii_case(&display_title)
+                && !aliases.iter().any(|a: &String| a.eq_ignore_ascii_case(cand))
+            {
+                aliases.push(cand.to_string());
+            }
+        }
+
+        info!(title = %display_title, year = ?year, "found Shikimori anime match");
+        Some(EnrichedMetadata {
+            title: Some(display_title),
+            description: Some(short_desc.clone()),
+            short_description: Some(short_desc),
+            extract,
+            full_text: None,
+            cover_url,
+            author_or_creator,
+            year,
+            source_url,
+            aliases,
         })
     }
 
@@ -2039,10 +2264,21 @@ impl Enricher for HybridEnricher {
 
         if type_lower == "movie"
             || type_lower == "series"
+            || type_lower == "anime"
             || shelf_lower.contains("фильм")
             || shelf_lower.contains("movie")
         {
+            let explicit_anime = is_anime_item(item);
             let mut result = EnrichedMetadata::default();
+            if explicit_anime {
+                debug!(title = %item.title, orig = ?item.original_title, lang = %lang, "enriching anime via Shikimori");
+                if let Some(shiki) = self
+                    .enrich_anime_shikimori(&item.title, item.original_title.as_deref(), true, lang)
+                    .await
+                {
+                    return shiki;
+                }
+            }
             if let Some(api_key) = self.tmdb_api_key.as_deref() {
                 debug!(title = %item.title, lang = %lang, "enriching movie via TMDB");
                 if let Some(tmdb) = self.enrich_movie_tmdb(&item.title, api_key, lang).await {
@@ -2077,8 +2313,17 @@ impl Enricher for HybridEnricher {
                     .await
                 {
                     merge_missing_metadata(&mut result, wiki);
+                }
+            }
+            if result.source_url.is_none() && !explicit_anime {
+                debug!(title = %item.title, lang = %lang, "trying Shikimori anime fallback");
+                if let Some(shiki) = self
+                    .enrich_anime_shikimori(&item.title, item.original_title.as_deref(), false, lang)
+                    .await
+                {
+                    merge_missing_metadata(&mut result, shiki);
                 } else if result.cover_url.is_none() {
-                    warn!(title = %item.title, "Wikipedia movie/series lookup failed; continuing offline");
+                    warn!(title = %item.title, "movie/series/anime lookup failed; continuing offline");
                 }
             }
             return result;
@@ -2184,6 +2429,116 @@ impl Enricher for HybridEnricher {
             }
         }
     }
+}
+
+/// Returns true when a Wikipedia description marks a disambiguation page.
+pub fn is_disambiguation_desc(desc: &str) -> bool {
+    let lower = desc.trim().to_lowercase();
+    [
+        "страница значений",
+        "многозначный термин",
+        "wikimedia disambiguation",
+        "disambiguation page",
+        "topics referred to by the same term",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+/// Remove Shikimori BBCode tags like `[character=123]Заро[/character]` and `[b]...[/b]`.
+pub fn strip_shikimori_bbcode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_tag = false;
+    for ch in text.chars() {
+        match ch {
+            '[' => in_tag = true,
+            ']' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("\r\n", "\n")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Returns true when an extracted item explicitly refers to anime.
+pub fn is_anime_item(item: &ExtractedItem) -> bool {
+    if item.item_type.trim().eq_ignore_ascii_case("anime") {
+        return true;
+    }
+    let has_kw = |s: &str| {
+        let l = s.to_lowercase();
+        l.contains("аниме") || l.contains("anime")
+    };
+    has_kw(&item.title) || has_kw(&item.summary) || item.tags.iter().any(|t| has_kw(t))
+}
+
+fn pick_matching_shikimori_anime(
+    hits: Vec<ShikimoriAnimeHit>,
+    query: &str,
+    is_explicit_anime: bool,
+) -> Option<ShikimoriAnimeHit> {
+    let norm_q = normalize_match_text(query);
+    if norm_q.is_empty() {
+        return None;
+    }
+    let q_stems = meaningful_stem_count(query);
+    let q_wants_sequel = {
+        let l = query.to_lowercase();
+        l.contains(" 2") || l.contains("2nd") || l.contains("season 2") || l.contains("part 2")
+    };
+
+    hits.into_iter()
+        .filter_map(|h| {
+            let ru = h.russian.as_deref().unwrap_or("");
+            let en = h.name.as_str();
+            let norm_ru = normalize_match_text(ru);
+            let norm_en = normalize_match_text(en);
+
+            let matches = if q_stems >= 2 || is_explicit_anime {
+                (!ru.is_empty() && title_matches_target(ru, "", query))
+                    || (!en.is_empty() && title_matches_target(en, "", query))
+            } else {
+                let prefix = format!("{norm_q}:");
+                norm_ru == norm_q
+                    || norm_en == norm_q
+                    || ru.to_lowercase().replace('ё', "е").starts_with(&prefix)
+                    || en.to_lowercase().starts_with(&prefix)
+            };
+            if !matches {
+                return None;
+            }
+
+            let mut score: i32 = 0;
+            if norm_ru == norm_q || norm_en == norm_q {
+                score += 60;
+            } else if norm_ru.starts_with(&norm_q) || norm_en.starts_with(&norm_q) {
+                score += 35;
+            }
+            score += (query_relevance_score(ru, query).max(query_relevance_score(en, query)) as i32)
+                * 12;
+            if h.aired_on.is_some() {
+                score += 15;
+            }
+            let combined_lower = format!("{ru} {en}").to_lowercase();
+            let is_sequel = combined_lower.contains("2nd season")
+                || combined_lower.contains("season 2")
+                || combined_lower.contains("part 2")
+                || combined_lower.trim_end().ends_with(" 2");
+            if is_sequel && !q_wants_sequel {
+                score -= 25;
+            }
+            if h.kind.as_deref() == Some("tv") {
+                score += 5;
+            }
+            Some((score, h))
+        })
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, h)| h)
 }
 
 /// Returns true when an extracted item represents a TV series or miniseries.
@@ -2488,6 +2843,7 @@ mod tests {
     #[test]
     fn extracts_year_and_creator_from_wiki_summary() {
         let summary = WikiSummaryResponse {
+            page_type: None,
             title: Some("Секреты Лос-Анджелеса (фильм)".into()),
             description: Some("фильм 1997 года режиссёра Кёртиса Хэнсона".into()),
             extract: Some("«Секреты Лос-Анджелеса» — американский драматический фильм.".into()),
@@ -2685,5 +3041,51 @@ mod tests {
             "L.A. Confidential is a 1997 film",
             "LA Confidential"
         ));
+    }
+
+    #[test]
+    fn rejects_disambiguation_and_cleans_shikimori_bbcode() {
+        assert!(is_disambiguation_desc(
+            "страница значений в проекте Викимедиа"
+        ));
+        assert!(is_disambiguation_desc("Wikimedia disambiguation page"));
+        assert!(!is_disambiguation_desc("фильм 1997 года"));
+        assert_eq!(
+            strip_shikimori_bbcode("[character=123]Заро[/character] — [b]герой[/b]"),
+            "Заро — герой"
+        );
+
+        let s1 = ShikimoriAnimeHit {
+            id: 56009,
+            name: "Yuusha-kei ni Shosu".into(),
+            russian: Some(
+                "Приговорённый быть героем: Тюремные записи девять тысяч четвёртого штрафного отряда героев"
+                    .into(),
+            ),
+            url: "/animes/56009".into(),
+            aired_on: Some("2026-01-03".into()),
+            kind: Some("tv".into()),
+            image: None,
+        };
+        let s2 = ShikimoriAnimeHit {
+            id: 63820,
+            name: "Yuusha-kei ni Shosu 2nd Season".into(),
+            russian: Some(
+                "Приговорённый быть героем: Тюремные записи девять тысяч четвёртого штрафного отряда героев 2"
+                    .into(),
+            ),
+            url: "/animes/63820".into(),
+            aired_on: None,
+            kind: Some("tv".into()),
+            image: None,
+        };
+        let picked = pick_matching_shikimori_anime(
+            vec![s2.clone(), s1.clone()],
+            "Приговорённый быть героем",
+            false,
+        )
+        .expect("should match season 1");
+        assert_eq!(picked.id, 56009);
+        assert!(pick_matching_shikimori_anime(vec![s1, s2], "Гражданин Кейн", false).is_none());
     }
 }

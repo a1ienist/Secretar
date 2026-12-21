@@ -349,6 +349,8 @@ fn source_label(url: &str, is_en: bool) -> &'static str {
     let lower = url.to_lowercase();
     if lower.contains("wikipedia.org") {
         "Wikipedia"
+    } else if lower.contains("shikimori.one") {
+        "Shikimori"
     } else if lower.contains("cyberleninka.ru") {
         "CyberLeninka"
     } else if lower.contains("openalex.org") {
