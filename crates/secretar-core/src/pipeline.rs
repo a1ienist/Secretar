@@ -215,6 +215,7 @@ impl SecretarPipeline {
             action: CardAction::Update,
             target_card_id: Some(entry.id.clone()),
             title: entry.title.clone(),
+            original_title: None,
             shelf: entry.shelf.clone(),
             create_new_shelf: false,
             item_type,

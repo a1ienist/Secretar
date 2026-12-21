@@ -83,6 +83,8 @@ pub struct ExtractedItem {
     #[serde(default)]
     pub target_card_id: Option<String>,
     pub title: String,
+    #[serde(default)]
+    pub original_title: Option<String>,
     pub shelf: String,
     #[serde(default)]
     pub create_new_shelf: bool,

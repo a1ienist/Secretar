@@ -50,6 +50,31 @@ struct WikiSearchQuery {
 #[derive(Deserialize)]
 struct WikiSearchHit {
     title: String,
+    #[serde(default)]
+    snippet: String,
+}
+
+#[derive(Deserialize)]
+struct WikiLanglinksResponse {
+    query: Option<WikiLanglinksQuery>,
+}
+
+#[derive(Deserialize)]
+struct WikiLanglinksQuery {
+    #[serde(default)]
+    pages: HashMap<String, WikiLanglinksPage>,
+}
+
+#[derive(Deserialize)]
+struct WikiLanglinksPage {
+    #[serde(default)]
+    langlinks: Vec<WikiLanglink>,
+}
+
+#[derive(Deserialize)]
+struct WikiLanglink {
+    #[serde(rename = "*")]
+    title: String,
 }
 
 #[derive(Deserialize)]
@@ -663,13 +688,14 @@ impl HybridEnricher {
             .into_iter()
             .next()
         {
-            Some(t) => (primary, t),
+            Some(hit) => (primary, hit.title),
             None => (
                 secondary,
                 self.wiki_search_titles(secondary, std::slice::from_ref(&cleaned))
                     .await
                     .into_iter()
-                    .next()?,
+                    .next()?
+                    .title,
             ),
         };
         let mut meta = self
@@ -699,8 +725,35 @@ impl HybridEnricher {
         Some(meta)
     }
 
-    async fn wiki_search_titles(&self, lang: &str, queries: &[String]) -> Vec<String> {
-        let mut out = Vec::new();
+    async fn wiki_langlink(
+        &self,
+        from_lang: &str,
+        page_title: &str,
+        to_lang: &str,
+    ) -> Option<String> {
+        let url = format!(
+            "https://{from_lang}.wikipedia.org/w/api.php?action=query&prop=langlinks&lllang={to_lang}&titles={}&format=json",
+            percent_encode(&page_title.replace(' ', "_"))
+        );
+        let resp = self.client.get(&url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let parsed: WikiLanglinksResponse = resp.json().await.ok()?;
+        parsed
+            .query?
+            .pages
+            .into_values()
+            .next()?
+            .langlinks
+            .into_iter()
+            .next()
+            .map(|l| l.title)
+            .filter(|t| !t.trim().is_empty())
+    }
+
+    async fn wiki_search_titles(&self, lang: &str, queries: &[String]) -> Vec<WikiSearchHit> {
+        let mut out: Vec<WikiSearchHit> = Vec::new();
         for q in queries {
             if q.trim().is_empty() {
                 continue;
@@ -721,9 +774,9 @@ impl HybridEnricher {
             if let Some(hits) = parsed.query.map(|q| q.search) {
                 for h in hits {
                     if !is_wiki_list_title(&h.title)
-                        && !out.iter().any(|existing: &String| existing == &h.title)
+                        && !out.iter().any(|existing| existing.title == h.title)
                     {
-                        out.push(h.title);
+                        out.push(h);
                         if out.len() >= 8 {
                             return out;
                         }
@@ -763,12 +816,12 @@ impl HybridEnricher {
         author_hint: Option<&str>,
         search_queries: &[String],
         mode: WikiLookupMode,
-    ) -> Option<EnrichedMetadata> {
-        let titles = self.wiki_search_titles(lang, search_queries).await;
+    ) -> Option<(String, EnrichedMetadata)> {
+        let hits = self.wiki_search_titles(lang, search_queries).await;
         if mode == WikiLookupMode::General {
-            for title in titles.into_iter().take(4) {
-                if let Some(meta) = self.wiki_fetch_summary(lang, &title, target_title).await {
-                    return Some(meta);
+            for hit in hits.into_iter().take(4) {
+                if let Some(meta) = self.wiki_fetch_summary(lang, &hit.title, target_title).await {
+                    return Some((hit.title, meta));
                 }
             }
             return None;
@@ -779,14 +832,24 @@ impl HybridEnricher {
             .map(extract_surname_stem)
             .filter(|s| !s.is_empty());
 
-        let mut best: Option<(i32, usize, EnrichedMetadata)> = None;
-        for (rank, title) in titles.into_iter().take(6).enumerate() {
-            if mode == WikiLookupMode::Book && is_screen_adaptation_desc(&title) {
+        let mut candidates = Vec::new();
+        for hit in hits {
+            if mode == WikiLookupMode::Book && is_screen_adaptation_desc(&hit.title) {
                 continue;
             }
-            if is_person_biography_desc(&title, "") {
+            let snippet_clean = clean_inline_html(&hit.snippet);
+            if is_person_biography_desc(&hit.title, &snippet_clean) {
                 continue;
             }
+            candidates.push(hit);
+            if candidates.len() >= 4 {
+                break;
+            }
+        }
+
+        let mut best: Option<(i32, usize, String, EnrichedMetadata)> = None;
+        for (rank, hit) in candidates.into_iter().enumerate() {
+            let title = hit.title;
             let Some(meta) = self.wiki_fetch_summary(lang, &title, target_title).await else {
                 continue;
             };
@@ -798,12 +861,16 @@ impl HybridEnricher {
             if mode == WikiLookupMode::Book && is_screen_adaptation_desc(desc) {
                 continue;
             }
-            if is_person_biography_desc(&title, desc) {
+            let extract = meta.extract.as_deref().unwrap_or("");
+            let extract_prefix: String = extract.chars().take(240).collect();
+            let bio_check_text = format!("{desc} {extract_prefix}");
+            if is_person_biography_desc(&title, &bio_check_text) {
                 continue;
             }
 
-            let extract = meta.extract.as_deref().unwrap_or("");
-            let combined_text = format!("{desc} {extract}").to_lowercase().replace('ё', "е");
+            let combined_text = format!("{title} {desc} {extract}")
+                .to_lowercase()
+                .replace('ё', "е");
             let clean_t = normalize_match_text(&clean_wiki_title(&title));
 
             let mut score: i32 = 0;
@@ -816,9 +883,10 @@ impl HybridEnricher {
 
             match mode {
                 WikiLookupMode::Book => {
-                    if has_literary_work_keyword(&combined_text) {
-                        score += 25;
+                    if !has_literary_work_keyword(&combined_text) {
+                        continue;
                     }
+                    score += 25;
                     if let Some(ref stem) = author_stem {
                         let stem_lat = cyrillic_to_latin(stem);
                         if combined_text.contains(stem.as_str())
@@ -827,33 +895,28 @@ impl HybridEnricher {
                             score += 30;
                         }
                     }
-                    if score < 25 {
-                        continue;
-                    }
                 }
                 WikiLookupMode::Movie => {
-                    if has_screen_work_keyword(&combined_text) {
-                        score += 20;
-                    }
-                    if score < 15 {
+                    if !has_screen_work_keyword(&combined_text) {
                         continue;
                     }
+                    score += 25;
                 }
                 WikiLookupMode::General => {}
             }
 
             let is_better = match &best {
                 None => true,
-                Some((best_score, best_rank, _)) => {
+                Some((best_score, best_rank, _, _)) => {
                     score > *best_score || (score == *best_score && rank < *best_rank)
                 }
             };
             if is_better {
-                best = Some((score, rank, meta));
+                best = Some((score, rank, title, meta));
             }
         }
 
-        best.map(|(_, _, m)| m)
+        best.map(|(_, _, t, m)| (t, m))
     }
 
     async fn enrich_wikipedia(
@@ -863,22 +926,35 @@ impl HybridEnricher {
         hint_ru: Option<&str>,
         hint_en: Option<&str>,
     ) -> Option<EnrichedMetadata> {
-        self.enrich_wikipedia_opts(query, None, lang, hint_ru, hint_en, WikiLookupMode::General)
-            .await
+        self.enrich_wikipedia_opts(
+            query,
+            None,
+            None,
+            lang,
+            hint_ru,
+            hint_en,
+            WikiLookupMode::General,
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn enrich_wikipedia_opts(
         &self,
         target_title: &str,
+        original_title: Option<&str>,
         author_hint: Option<&str>,
         lang: AppLanguage,
         hint_ru: Option<&str>,
         hint_en: Option<&str>,
         mode: WikiLookupMode,
     ) -> Option<EnrichedMetadata> {
-        let build_queries = |hint: Option<&str>| -> Vec<String> {
+        let build_queries = |base_title: &str, hint: Option<&str>| -> Vec<String> {
             let mut qs = Vec::new();
-            let title = target_title.trim();
+            let title = base_title.trim();
+            if title.is_empty() {
+                return qs;
+            }
             if let Some(author) = author_hint.map(str::trim).filter(|a| !a.is_empty()) {
                 let with_author = if title.to_lowercase().contains(&author.to_lowercase()) {
                     title.to_string()
@@ -902,17 +978,21 @@ impl HybridEnricher {
             AppLanguage::Ru => ("ru", hint_ru, "en", hint_en),
             AppLanguage::En => ("en", hint_en, "ru", hint_ru),
         };
-        let first_queries = build_queries(first_hint);
-        let second_queries = build_queries(second_hint);
+        let alt_target = original_title
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .unwrap_or(target_title);
+        let first_queries = build_queries(target_title, first_hint);
+        let second_queries = build_queries(alt_target, second_hint);
 
-        if let Some(mut meta) = self
+        if let Some((_, mut meta)) = self
             .wiki_lookup_lang(first, target_title, author_hint, &first_queries, mode)
             .await
         {
             // Only borrow a missing cover image from the alternate language so descriptions never mix languages.
             if meta.cover_url.is_none() {
-                if let Some(alt) = self
-                    .wiki_lookup_lang(second, target_title, author_hint, &second_queries, mode)
+                if let Some((_, alt)) = self
+                    .wiki_lookup_lang(second, alt_target, author_hint, &second_queries, mode)
                     .await
                 {
                     meta.cover_url = alt.cover_url;
@@ -920,8 +1000,39 @@ impl HybridEnricher {
             }
             return Some(meta);
         }
-        self.wiki_lookup_lang(second, target_title, author_hint, &second_queries, mode)
+
+        if let Some((alt_raw_title, mut alt_meta)) = self
+            .wiki_lookup_lang(second, alt_target, author_hint, &second_queries, mode)
             .await
+        {
+            // Bridge alternate-language Wikipedia match back to the user's active language via official langlinks
+            // (e.g. EN "Silo (TV series)" -> RU "Укрытие (сериал)").
+            if let Some(linked_title) = self.wiki_langlink(second, &alt_raw_title, first).await {
+                if let Some(mut first_meta) = self
+                    .wiki_fetch_summary(first, &linked_title, target_title)
+                    .await
+                {
+                    if first_meta.cover_url.is_none() {
+                        first_meta.cover_url = alt_meta.cover_url;
+                    }
+                    if let Some(orig) = original_title.map(str::trim).filter(|t| !t.is_empty()) {
+                        if !first_meta.aliases.iter().any(|a| a.eq_ignore_ascii_case(orig)) {
+                            first_meta.aliases.push(orig.to_string());
+                        }
+                    }
+                    return Some(first_meta);
+                }
+            }
+            if !alt_meta
+                .aliases
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(target_title))
+            {
+                alt_meta.aliases.push(target_title.to_string());
+            }
+            return Some(alt_meta);
+        }
+        None
     }
 
     async fn enrich_book_openlibrary(
@@ -1097,17 +1208,23 @@ fn has_life_span_range(desc: &str) -> bool {
 }
 
 fn looks_like_russian_person_title(title: &str) -> bool {
-    let Some((_, after)) = title.trim().split_once(", ") else {
+    let base = title
+        .trim()
+        .split(" (")
+        .next()
+        .unwrap_or(title.trim())
+        .trim();
+    let Some((_, after)) = base.split_once(", ") else {
         return false;
     };
-    let clean_after = after.split(" (").next().unwrap_or(after).trim();
-    let words: Vec<&str> = clean_after.split_whitespace().collect();
-    words.len() >= 2
+    let words: Vec<&str> = after.split_whitespace().collect();
+    (1..=3).contains(&words.len())
         && words.iter().all(|w| {
             w.chars()
                 .next()
                 .map(|c| c.is_uppercase())
                 .unwrap_or(false)
+                && w.chars().all(|c| c.is_alphabetic() || c == '-')
         })
 }
 
@@ -1169,6 +1286,18 @@ pub fn is_person_biography_desc(title: &str, desc: &str) -> bool {
         "актриса",
         "художник",
         "композитор",
+        "скульптор",
+        "архитектор",
+        "политик",
+        "учёный",
+        "ученый",
+        "философ",
+        "музыкант",
+        "певец",
+        "певица",
+        "спортсмен",
+        "футболист",
+        "журналист",
         "writer",
         "author",
         "novelist",
@@ -1178,6 +1307,13 @@ pub fn is_person_biography_desc(title: &str, desc: &str) -> bool {
         "actor",
         "actress",
         "painter",
+        "sculptor",
+        "architect",
+        "politician",
+        "scientist",
+        "musician",
+        "singer",
+        "journalist",
     ];
     if occupations.iter().any(|occ| dl.contains(occ)) {
         return true;
@@ -1843,30 +1979,48 @@ impl Enricher for HybridEnricher {
             return EnrichedMetadata::default();
         }
 
-        if type_lower == "movie" || shelf_lower.contains("фильм") || shelf_lower.contains("movie") {
+        if type_lower == "movie"
+            || type_lower == "series"
+            || shelf_lower.contains("фильм")
+            || shelf_lower.contains("movie")
+        {
             let mut result = EnrichedMetadata::default();
             if let Some(api_key) = self.tmdb_api_key.as_deref() {
                 debug!(title = %item.title, lang = %lang, "enriching movie via TMDB");
                 if let Some(tmdb) = self.enrich_movie_tmdb(&item.title, api_key, lang).await {
                     result = tmdb;
+                } else if let Some(orig) = item
+                    .original_title
+                    .as_deref()
+                    .filter(|t| !t.trim().is_empty())
+                {
+                    if let Some(tmdb) = self.enrich_movie_tmdb(orig, api_key, lang).await {
+                        result = tmdb;
+                    }
                 }
             }
             if result.cover_url.is_none() || result.extract.is_none() {
-                debug!(title = %item.title, lang = %lang, "enriching movie via Wikipedia");
+                let (hint_ru, hint_en) = if is_series_item(item) {
+                    (Some("сериал"), Some("TV series"))
+                } else {
+                    (Some("фильм"), Some("film"))
+                };
+                debug!(title = %item.title, orig = ?item.original_title, series = is_series_item(item), lang = %lang, "enriching movie/series via Wikipedia");
                 if let Some(wiki) = self
                     .enrich_wikipedia_opts(
                         &item.title,
+                        item.original_title.as_deref(),
                         item.author_or_creator.as_deref(),
                         lang,
-                        Some("фильм"),
-                        Some("film"),
+                        hint_ru,
+                        hint_en,
                         WikiLookupMode::Movie,
                     )
                     .await
                 {
                     merge_missing_metadata(&mut result, wiki);
                 } else if result.cover_url.is_none() {
-                    warn!(title = %item.title, "Wikipedia movie lookup failed; continuing offline");
+                    warn!(title = %item.title, "Wikipedia movie/series lookup failed; continuing offline");
                 }
             }
             return result;
@@ -1878,10 +2032,11 @@ impl Enricher for HybridEnricher {
                 .as_deref()
                 .map(str::trim)
                 .filter(|a| !a.is_empty());
-            debug!(title = %item.title, author = ?author_hint, lang = %lang, "enriching book via Wikipedia + OpenLibrary");
+            debug!(title = %item.title, orig = ?item.original_title, author = ?author_hint, lang = %lang, "enriching book via Wikipedia + OpenLibrary");
             let mut result = self
                 .enrich_wikipedia_opts(
                     &item.title,
+                    item.original_title.as_deref(),
                     author_hint,
                     lang,
                     Some("роман"),
@@ -1893,8 +2048,18 @@ impl Enricher for HybridEnricher {
             if result.cover_url.is_none()
                 || (result.author_or_creator.is_none() && author_hint.is_none())
             {
-                if let Some(ol) = self.enrich_book_openlibrary(&item.title, author_hint).await {
-                    merge_missing_metadata(&mut result, ol);
+                let mut ol = self.enrich_book_openlibrary(&item.title, author_hint).await;
+                if ol.is_none() {
+                    if let Some(orig) = item
+                        .original_title
+                        .as_deref()
+                        .filter(|t| !t.trim().is_empty())
+                    {
+                        ol = self.enrich_book_openlibrary(orig, author_hint).await;
+                    }
+                }
+                if let Some(ol_meta) = ol {
+                    merge_missing_metadata(&mut result, ol_meta);
                 } else if result.cover_url.is_none() {
                     warn!(title = %item.title, "book enrichment failed; continuing offline");
                 }
@@ -1961,6 +2126,26 @@ impl Enricher for HybridEnricher {
             }
         }
     }
+}
+
+/// Returns true when an extracted item represents a TV series or miniseries.
+pub fn is_series_item(item: &ExtractedItem) -> bool {
+    let ty = item.item_type.trim().to_lowercase();
+    if ty == "series" || ty == "tv" {
+        return true;
+    }
+    let has_kw = |s: &str| {
+        let l = s.to_lowercase();
+        l.contains("сериал")
+            || l.contains("телесериал")
+            || l.contains("мини-сериал")
+            || l.contains("tv series")
+            || l == "series"
+            || l == "tv"
+    };
+    has_kw(&item.title)
+        || has_kw(&item.summary)
+        || item.tags.iter().any(|t| has_kw(t))
 }
 
 pub fn is_youtube_url(url: &str) -> bool {
@@ -2372,5 +2557,46 @@ mod tests {
         )
         .expect("should match Kuprin via transliteration");
         assert_eq!(matched.first_publish_year, Some(1909));
+    }
+
+    #[test]
+    fn rejects_sculptor_and_detects_series() {
+        assert!(is_person_biography_desc("Сайло, Алпо", ""));
+        assert!(is_person_biography_desc(
+            "Сайло, Алпо",
+            "А́лпо Са́йло — финский скульптор и художник."
+        ));
+        assert!(!is_person_biography_desc(
+            "Укрытие (сериал)",
+            "научно-фантастический телесериал"
+        ));
+        assert!(!has_screen_work_keyword(
+            "а́лпо са́йло — финский скульптор и художник"
+        ));
+        assert!(has_screen_work_keyword(
+            "укрытие (сериал) научно-фантастический телесериал"
+        ));
+
+        let series_item = ExtractedItem {
+            action: crate::domain::CardAction::Create,
+            target_card_id: None,
+            title: "Бункер".into(),
+            original_title: Some("Silo".into()),
+            shelf: "Фильмы".into(),
+            create_new_shelf: false,
+            item_type: "movie".into(),
+            status: "хочу посмотреть".into(),
+            rating: None,
+            summary: String::new(),
+            body_markdown: String::new(),
+            user_notes: None,
+            tags: vec!["сериал".into(), "бункер".into()],
+            source_url: None,
+            search_query: None,
+            author_or_creator: None,
+            year: None,
+            is_diary: false,
+        };
+        assert!(is_series_item(&series_item));
     }
 }

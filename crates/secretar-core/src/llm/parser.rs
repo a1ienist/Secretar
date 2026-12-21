@@ -74,6 +74,11 @@ pub fn parse_extraction_batch(
 
     for item in &mut batch.items {
         item.title = item.title.trim().to_string();
+        item.original_title = item
+            .original_title
+            .take()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case(&item.title));
         item.shelf = item.shelf.trim().to_string();
         if item.shelf.is_empty() {
             item.shelf = "Дневник".to_string();
@@ -228,6 +233,7 @@ pub fn fallback_diary_item(raw_text: &str, lang: AppLanguage) -> ExtractedItem {
         action: CardAction::Create,
         target_card_id: None,
         title,
+        original_title: None,
         shelf: "Дневник".to_string(),
         create_new_shelf: false,
         item_type: "diary".to_string(),

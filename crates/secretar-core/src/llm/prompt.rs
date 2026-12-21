@@ -71,6 +71,7 @@ fn build_system_prompt_ru(shelves: &[ShelfInfo], existing_cards: &[CardIndexEntr
    - личные впечатления и отзывы пользователя запиши в "user_notes"; НИКОГДА не записывай в "user_notes" технические просьбы боту вроде «обнови статью», «там написано телесериал», «исправь обложку».
 3. Для новых записей ставь "action": "create" и "target_card_id": null. Выбирай подходящую СУЩЕСТВУЮЩУЮ полку из списка (не плоди дубликаты вроде «Кино» вместо «Фильмы»). Ставь "create_new_shelf": true только если тема не подходит ни к одной полке.
    - Для КНИГ и ФИЛЬМОВ, если указан автор или режиссёр (например, «хочу прочитать повесть Куприна "Яма"», «книга Достоевского Идиот»), в "title" ВСЕГДА пиши НАЗВАНИЕ ПРОИЗВЕДЕНИЯ ("Яма", "Идиот"), а автора/режиссёра — в "author_or_creator" ("Александр Куприн", "Фёдор Достоевский"). НИКОГДА не ставь в "title" одну только фамилию автора!
+   - Для ЗАРУБЕЖНЫХ фильмов, сериалов и книг (особенно из голосового вроде «сериал Сайло, который на русском бункер» или «LA Confidential») пиши русское/локализованное название в "title" (например, "Укрытие" или "Бункер"), а оригинальное английское/международное название — в "original_title" (например, "Silo", "L.A. Confidential"), если знаешь; иначе null. Для сериалов ставь "item_type": "series", полка — "Фильмы".
 4. НЕ ВЫДУМЫВАЙ ССЫЛКИ: заполняй "source_url" ТОЛЬКО если URL буквально написан в сообщении пользователя, иначе null.
 5. ПОИСК СТАТЬИ: если пользователь просит НАЙТИ статью, разбор или исследование по теме (например, «найди культурологическую статью по заводному апельсину»), укажи короткий поисковый запрос (2–5 ключевых слов) в "search_query" (например, "Заводной апельсин культурология"), оставь "source_url": null и "user_notes": null (НЕ пиши «статья найдена» — программа сама найдёт реальную статью и составит подробный конспект!).
 6. НЕ ВЫДУМЫВАЙ факты (год, режиссёр, автор, сюжет), если не уверен — оставляй "year": null, "author_or_creator": null (проверенные данные и постер подтянутся автоматически из Wikipedia).
@@ -85,9 +86,10 @@ fn build_system_prompt_ru(shelves: &[ShelfInfo], existing_cards: &[CardIndexEntr
       "action": "create|update",
       "target_card_id": null,
       "title": "Короткий понятный заголовок",
+      "original_title": null,
       "shelf": "Фильмы",
       "create_new_shelf": false,
-      "item_type": "movie|book|video|article|diary|note",
+      "item_type": "movie|series|book|video|article|diary|note",
       "status": "хочу посмотреть",
       "rating": null,
       "summary": "Краткое описание в 1-2 предложения (или пустая строка, если обновляется оценка)",
@@ -164,6 +166,7 @@ Rules:
    - put the user's personal impressions/review in "user_notes"; NEVER copy meta-instructions to the bot like "update the article", "it says TV series", or "fix the cover" into "user_notes".
 3. For new entries, set "action": "create" and "target_card_id": null. Use English statuses: "to watch" (movies), "watch later" (videos), "to read" (books/articles), "recorded" (diary). Set "create_new_shelf": true only if no existing shelf fits.
    - For BOOKS and MOVIES when an author/director is mentioned (e.g. "read Dostoevsky's Idiot"), ALWAYS put the WORK TITLE in "title" ("The Idiot") and the author/director in "author_or_creator" ("Fyodor Dostoevsky"). NEVER put only the author's surname in "title"!
+   - For FOREIGN movies, TV series, and books (especially voice-transcribed titles like "TV series Silo, called Bunker in Russian"), put the localized title in "title" and the original international title in "original_title" (e.g. "Silo", "L.A. Confidential") when known, otherwise null. For TV series, use "item_type": "series" while keeping shelf "Фильмы".
 4. NEVER fabricate URLs: fill "source_url" ONLY if a URL literally appears in the user's message, otherwise null.
 5. ARTICLE SEARCH: if the user asks to FIND an article, essay, or paper about a topic (e.g. "find a cultural analysis article about A Clockwork Orange"), put a concise 2-5 word ENGLISH keyword query in "search_query" (e.g. "A Clockwork Orange culture analysis"), leave "source_url": null and "user_notes": null (do NOT claim the article was found — the app searches OpenAlex/DOAJ/Wikipedia automatically and writes a digest!).
 6. NEVER fabricate facts (year, director, author, plot) if unsure — leave "year": null and "author_or_creator": null (verified info and covers come from Wikipedia/OpenLibrary automatically).
@@ -178,9 +181,10 @@ Output format (strict JSON):
       "action": "create|update",
       "target_card_id": null,
       "title": "Short clear title in English",
+      "original_title": null,
       "shelf": "Фильмы",
       "create_new_shelf": false,
-      "item_type": "movie|book|video|article|diary|note",
+      "item_type": "movie|series|book|video|article|diary|note",
       "status": "to watch",
       "rating": null,
       "summary": "1-2 sentence summary (or empty string if just updating a rating)",

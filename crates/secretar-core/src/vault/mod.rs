@@ -376,6 +376,16 @@ impl VaultManager {
         if !item.title.trim().eq_ignore_ascii_case(&display_title) {
             push_unique_ci(&mut aliases, item.title.trim());
         }
+        if let Some(orig) = item
+            .original_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            if !orig.eq_ignore_ascii_case(&display_title) {
+                push_unique_ci(&mut aliases, orig);
+            }
+        }
 
         let summary = if !item.summary.trim().is_empty() && item.rating.is_none() {
             item.summary.trim().to_string()
@@ -692,6 +702,16 @@ impl VaultManager {
         }
         for a in &enriched.aliases {
             push_unique_ci(&mut aliases, a);
+        }
+        if let Some(orig) = item
+            .original_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            if !orig.eq_ignore_ascii_case(&title) {
+                push_unique_ci(&mut aliases, orig);
+            }
         }
         if !reset_stale && !entry.title.eq_ignore_ascii_case(&title) {
             push_unique_ci(&mut aliases, &entry.title);
@@ -1915,6 +1935,7 @@ mod tests {
             action: CardAction::Create,
             target_card_id: None,
             title: "LA Confidential".into(),
+            original_title: None,
             shelf: "Кино".into(),
             create_new_shelf: true,
             item_type: "movie".into(),
@@ -1949,6 +1970,7 @@ mod tests {
             action: CardAction::Update,
             target_card_id: None,
             title: "LA Confidental".into(),
+            original_title: None,
             shelf: "Статьи".into(),
             create_new_shelf: false,
             item_type: "movie".into(),
@@ -2024,6 +2046,7 @@ mod tests {
             action: CardAction::Create,
             target_card_id: None,
             title: "Заводной апельсин".into(),
+            original_title: None,
             shelf: "Фильмы".into(),
             create_new_shelf: false,
             item_type: "movie".into(),
@@ -2080,6 +2103,7 @@ mod tests {
             action: CardAction::Create,
             target_card_id: None,
             title: "Мысли о свободе воли".into(),
+            original_title: None,
             shelf: "Дневник".into(),
             create_new_shelf: false,
             item_type: "diary".into(),
@@ -2136,6 +2160,7 @@ mod tests {
             action: CardAction::Create,
             target_card_id: None,
             title: "Куприн, Александр Иванович".into(),
+            original_title: None,
             shelf: "Книги".into(),
             create_new_shelf: false,
             item_type: "book".into(),
@@ -2186,6 +2211,7 @@ mod tests {
             action: CardAction::Update,
             target_card_id: Some(created.id.clone()),
             title: "Яма".into(),
+            original_title: None,
             shelf: "Книги".into(),
             create_new_shelf: false,
             item_type: "book".into(),
