@@ -436,12 +436,12 @@ impl VaultManager {
             .or(item.source_url.as_deref())
             .unwrap_or("")
             .to_string();
-        let author_or_creator = enriched
-            .author_or_creator
-            .as_deref()
-            .or(item.author_or_creator.as_deref())
-            .unwrap_or("")
-            .to_string();
+        let author_or_creator = choose_preferred_author(
+            item.author_or_creator.as_deref(),
+            enriched.author_or_creator.as_deref(),
+            None,
+            false,
+        );
         let year = enriched.year.or(item.year);
 
         let transcripts = if include_transcript_callout {
@@ -557,13 +557,28 @@ impl VaultManager {
             .item_type
             .clone()
             .unwrap_or_else(|| item.item_type.clone());
+        let prefer_new_title = should_prefer_new_title_on_update(&entry, item);
         let title = enriched
             .title
             .as_deref()
             .filter(|t| !t.trim().is_empty())
+            .or_else(|| {
+                prefer_new_title
+                    .then_some(item.title.as_str())
+                    .filter(|t| !t.trim().is_empty())
+            })
             .or(old.title.as_deref())
             .unwrap_or(&entry.title)
             .to_string();
+
+        let source_changed = enriched
+            .source_url
+            .as_deref()
+            .filter(|u| !u.trim().is_empty())
+            .map(|new_u| old.source_url.as_deref() != Some(new_u))
+            .unwrap_or(false);
+        let title_changed = normalize_key(&title) != normalize_key(&entry.title);
+        let reset_stale = source_changed || title_changed;
 
         let rating = item.rating.or(old.rating).or(entry.rating);
         let mut status = if !item.status.trim().is_empty() {
@@ -623,13 +638,17 @@ impl VaultManager {
             .or(item.source_url.clone())
             .or(old.source_url)
             .unwrap_or_default();
-        let author_or_creator = enriched
-            .author_or_creator
-            .clone()
-            .or(old.author_or_creator)
-            .or(item.author_or_creator.clone())
-            .unwrap_or_default();
-        let year = enriched.year.or(old.year).or(item.year);
+        let author_or_creator = choose_preferred_author(
+            item.author_or_creator.as_deref(),
+            enriched.author_or_creator.as_deref(),
+            old.author_or_creator.as_deref(),
+            reset_stale,
+        );
+        let year = if reset_stale {
+            enriched.year.or(item.year)
+        } else {
+            enriched.year.or(old.year).or(item.year)
+        };
 
         let short_description = enriched.short_description.clone().unwrap_or_default();
         let summary = if !short_description.is_empty() {
@@ -661,14 +680,20 @@ impl VaultManager {
             push_unique_ci(&mut tags, tag);
         }
 
-        let mut aliases = entry.aliases.clone();
-        for a in old.aliases {
-            push_unique_ci(&mut aliases, &a);
+        let mut aliases = if reset_stale {
+            Vec::new()
+        } else {
+            entry.aliases.clone()
+        };
+        if !reset_stale {
+            for a in old.aliases {
+                push_unique_ci(&mut aliases, &a);
+            }
         }
         for a in &enriched.aliases {
             push_unique_ci(&mut aliases, a);
         }
-        if !entry.title.eq_ignore_ascii_case(&title) {
+        if !reset_stale && !entry.title.eq_ignore_ascii_case(&title) {
             push_unique_ci(&mut aliases, &entry.title);
         }
         if !item.title.trim().eq_ignore_ascii_case(&title) {
@@ -684,7 +709,11 @@ impl VaultManager {
             }
         }
 
-        let created_at = old.created.unwrap_or(entry.created_at);
+        let created_at = if old.created_has_time {
+            old.created.unwrap_or(entry.created_at)
+        } else {
+            entry.created_at
+        };
         let now = Utc::now();
 
         let render_data = CardRenderData {
@@ -715,9 +744,24 @@ impl VaultManager {
         };
 
         let md = render_card_markdown(&render_data);
-        let tmp_path = file_path.with_extension("md.tmp");
+        let old_target = wikilink_target(&entry).to_string();
+        let current_stem = file_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let new_stem = sanitize_filename(&title);
+        let target_path = if title_changed && current_stem != new_stem {
+            let folder = file_path.parent().unwrap_or(&self.vault_path);
+            unique_markdown_path(folder, &new_stem)
+        } else {
+            file_path.clone()
+        };
+        let tmp_path = target_path.with_extension("md.tmp");
         std::fs::write(&tmp_path, md)?;
-        std::fs::rename(&tmp_path, &file_path)?;
+        std::fs::rename(&tmp_path, &target_path)?;
+        if target_path != file_path && file_path.exists() {
+            let _ = std::fs::remove_file(&file_path);
+        }
 
         let cover_opt = if cover_rel_path.is_empty() {
             None
@@ -730,6 +774,18 @@ impl VaultManager {
             Some(attach_rel)
         };
 
+        if target_path != file_path {
+            let new_name = target_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("card.md");
+            let folder_rel = entry
+                .rel_path
+                .rsplit_once('/')
+                .map(|(f, _)| f)
+                .unwrap_or(&entry.shelf);
+            entry.rel_path = format!("{folder_rel}/{new_name}");
+        }
         entry.title = title.clone();
         entry.status = status.clone();
         entry.rating = rating;
@@ -738,7 +794,28 @@ impl VaultManager {
         entry.attachment_rel_path = attach_opt.clone();
         entry.tags = tags.clone();
         entry.summary = summary.clone();
+        let new_target = wikilink_target(&entry).to_string();
         self.index.upsert(entry.clone())?;
+
+        if old_target != new_target {
+            if let Ok(all) = self.index.load() {
+                for other in all {
+                    if other.id == entry.id {
+                        continue;
+                    }
+                    let path = self.vault_path.join(&other.rel_path);
+                    if let Ok(content) = std::fs::read_to_string(&path) {
+                        if let Some(updated_md) =
+                            update_wikilink_target(&content, &old_target, &new_target, &entry.title)
+                        {
+                            let tmp = path.with_extension("md.tmp");
+                            let _ = std::fs::write(&tmp, updated_md)
+                                .and_then(|_| std::fs::rename(&tmp, &path));
+                        }
+                    }
+                }
+            }
+        }
 
         let _ = self.sync_links_for_card_unlocked(&entry.id, lang);
 
@@ -748,7 +825,7 @@ impl VaultManager {
             shelf: shelf_name,
             status,
             rating,
-            file_path,
+            file_path: target_path,
             cover_rel_path: cover_opt,
             attachment_rel_path: attach_opt,
             tags,
@@ -950,7 +1027,25 @@ impl VaultManager {
             sl.contains("дневник") || sl.contains("diary")
         };
 
-        let title = old.title.clone().unwrap_or_else(|| entry.title.clone());
+        let source_changed = enriched
+            .source_url
+            .as_deref()
+            .filter(|u| !u.trim().is_empty())
+            .map(|new_u| old.source_url.as_deref() != Some(new_u))
+            .unwrap_or(false);
+        let title = if source_changed {
+            enriched
+                .title
+                .as_deref()
+                .filter(|t| !t.trim().is_empty())
+                .or(old.title.as_deref())
+                .unwrap_or(&entry.title)
+                .to_string()
+        } else {
+            old.title.clone().unwrap_or_else(|| entry.title.clone())
+        };
+        let title_changed = normalize_key(&title) != normalize_key(&entry.title);
+        let reset_stale = source_changed || title_changed;
         let status = old.status.clone().unwrap_or_else(|| entry.status.clone());
         let rating = old.rating.or(entry.rating);
         let item_type = old
@@ -964,20 +1059,32 @@ impl VaultManager {
             .clone()
             .or(old.source_url)
             .unwrap_or_default();
-        let author_or_creator = enriched
-            .author_or_creator
-            .clone()
-            .or(old.author_or_creator)
-            .unwrap_or_default();
-        let year = enriched.year.or(old.year);
+        let author_or_creator = choose_preferred_author(
+            None,
+            enriched.author_or_creator.as_deref(),
+            old.author_or_creator.as_deref(),
+            reset_stale,
+        );
+        let year = if reset_stale {
+            enriched.year
+        } else {
+            enriched.year.or(old.year)
+        };
 
         let cover_rel_path = cover_filename
             .map(|name| format!("assets/{name}"))
-            .or(old.cover_rel_path.filter(|p| self.vault_path.join(p).exists()))
-            .or(entry
-                .cover_rel_path
-                .clone()
-                .filter(|p| self.vault_path.join(p).exists()))
+            .or_else(|| {
+                (!reset_stale)
+                    .then_some(old.cover_rel_path)
+                    .flatten()
+                    .filter(|p| self.vault_path.join(p).exists())
+            })
+            .or_else(|| {
+                (!reset_stale)
+                    .then_some(entry.cover_rel_path.clone())
+                    .flatten()
+                    .filter(|p| self.vault_path.join(p).exists())
+            })
             .unwrap_or_default();
 
         let attach_rel = old
@@ -1016,7 +1123,11 @@ impl VaultManager {
             }
         }
 
-        let created_at = old.created.unwrap_or(entry.created_at);
+        let created_at = if old.created_has_time {
+            old.created.unwrap_or(entry.created_at)
+        } else {
+            entry.created_at
+        };
         let render_data = CardRenderData {
             lang,
             id: entry.id.clone(),
@@ -1049,9 +1160,24 @@ impl VaultManager {
         };
 
         let md = render_card_markdown(&render_data);
-        let tmp_path = file_path.with_extension("md.tmp");
+        let old_target = wikilink_target(&entry).to_string();
+        let current_stem = file_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let new_stem = sanitize_filename(&title);
+        let target_path = if title_changed && current_stem != new_stem {
+            let folder = file_path.parent().unwrap_or(&self.vault_path);
+            unique_markdown_path(folder, &new_stem)
+        } else {
+            file_path.clone()
+        };
+        let tmp_path = target_path.with_extension("md.tmp");
         std::fs::write(&tmp_path, md)?;
-        std::fs::rename(&tmp_path, &file_path)?;
+        std::fs::rename(&tmp_path, &target_path)?;
+        if target_path != file_path && file_path.exists() {
+            let _ = std::fs::remove_file(&file_path);
+        }
 
         let cover_opt = if cover_rel_path.is_empty() {
             None
@@ -1064,12 +1190,46 @@ impl VaultManager {
             Some(attach_rel)
         };
 
+        if target_path != file_path {
+            let new_name = target_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("card.md");
+            let folder_rel = entry
+                .rel_path
+                .rsplit_once('/')
+                .map(|(f, _)| f)
+                .unwrap_or(&entry.shelf);
+            entry.rel_path = format!("{folder_rel}/{new_name}");
+        }
+        entry.title = title.clone();
         entry.aliases = aliases;
         entry.cover_rel_path = cover_opt.clone();
         entry.attachment_rel_path = attach_opt.clone();
         entry.summary = summary.clone();
         entry.tags = render_data.tags.clone();
+        let new_target = wikilink_target(&entry).to_string();
         self.index.upsert(entry.clone())?;
+
+        if old_target != new_target {
+            if let Ok(all) = self.index.load() {
+                for other in all {
+                    if other.id == entry.id {
+                        continue;
+                    }
+                    let path = self.vault_path.join(&other.rel_path);
+                    if let Ok(content) = std::fs::read_to_string(&path) {
+                        if let Some(updated_md) =
+                            update_wikilink_target(&content, &old_target, &new_target, &entry.title)
+                        {
+                            let tmp = path.with_extension("md.tmp");
+                            let _ = std::fs::write(&tmp, updated_md)
+                                .and_then(|_| std::fs::rename(&tmp, &path));
+                        }
+                    }
+                }
+            }
+        }
 
         let _ = self.sync_links_for_card_unlocked(&entry.id, lang);
 
@@ -1079,7 +1239,7 @@ impl VaultManager {
             shelf: entry.shelf,
             status,
             rating,
-            file_path,
+            file_path: target_path,
             cover_rel_path: cover_opt,
             attachment_rel_path: attach_opt,
             tags: render_data.tags,
@@ -1130,6 +1290,11 @@ impl VaultManager {
             old.aliases
         };
 
+        let created_at = if old.created_has_time {
+            old.created.unwrap_or(entry.created_at)
+        } else {
+            entry.created_at
+        };
         let render_data = CardRenderData {
             lang,
             id: entry.id.clone(),
@@ -1138,7 +1303,7 @@ impl VaultManager {
             item_type,
             status: new_status.clone(),
             rating: new_rating,
-            created: old.created.unwrap_or(entry.created_at),
+            created: created_at,
             updated: Some(Utc::now()),
             source_url: old.source_url.unwrap_or_default(),
             cover_rel_path: cover_rel_path.clone(),
@@ -1540,6 +1705,79 @@ pub fn normalize_key(name: &str) -> String {
         .join(" ")
 }
 
+/// Returns true when an update carries a genuinely corrected work title (e.g. replacing
+/// a wrong author biography title like "Куприн, Александр Иванович" with "Яма").
+pub fn should_prefer_new_title_on_update(
+    existing: &CardIndexEntry,
+    item: &ExtractedItem,
+) -> bool {
+    if item.is_diary || item.title.trim().is_empty() {
+        return false;
+    }
+    let old_key = normalize_key(&existing.title);
+    let new_key = normalize_key(&item.title);
+    if new_key.is_empty() || new_key == old_key {
+        return false;
+    }
+    let generic = [
+        "обновить", "статья", "карточка", "книга", "фильм", "update", "article", "card", "book",
+        "movie",
+    ];
+    if generic.contains(&new_key.as_str()) {
+        return false;
+    }
+    if let Some(author) = item
+        .author_or_creator
+        .as_deref()
+        .filter(|a| !a.trim().is_empty())
+    {
+        let author_key = normalize_key(author);
+        if !old_key.is_empty()
+            && (old_key == author_key
+                || author_key.contains(&old_key)
+                || old_key.contains(&author_key))
+        {
+            return true;
+        }
+    }
+    if existing.title.contains(", ") && !item.title.contains(", ") {
+        return true;
+    }
+    item.action == CardAction::Update
+        && item.rating.is_none()
+        && levenshtein(&old_key, &new_key) > 2
+        && !old_key.contains(&new_key)
+        && !new_key.contains(&old_key)
+}
+
+fn choose_preferred_author(
+    item_author: Option<&str>,
+    enriched_author: Option<&str>,
+    old_author: Option<&str>,
+    reset_stale: bool,
+) -> String {
+    fn clean(o: Option<&str>) -> Option<&str> {
+        o.map(str::trim).filter(|s| !s.is_empty())
+    }
+    if let Some(ia) = clean(item_author) {
+        if ia.split_whitespace().count() >= 2 {
+            return ia.to_string();
+        }
+    }
+    if let Some(ea) = clean(enriched_author) {
+        return ea.to_string();
+    }
+    if let Some(ia) = clean(item_author) {
+        return ia.to_string();
+    }
+    if !reset_stale {
+        if let Some(oa) = clean(old_author) {
+            return oa.to_string();
+        }
+    }
+    String::new()
+}
+
 fn push_unique_ci(list: &mut Vec<String>, value: &str) {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -1882,6 +2120,128 @@ mod tests {
         let movie_after_del = std::fs::read_to_string(&saved_movie.file_path).unwrap();
         assert!(!movie_after_del.contains("Мысли о свободе воли"));
         assert!(!movie_after_del.contains("## Связанные заметки"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn updates_broken_author_title_renames_file_and_cleans_stale_metadata() {
+        let root = std::env::temp_dir().join(format!("secretar-rename-{}", Uuid::new_v4().simple()));
+        let vault_path = root.join("vault");
+        let data_dir = root.join("data");
+        let mgr = VaultManager::new(vault_path.clone(), &data_dir, true).unwrap();
+        mgr.ensure_initialized().await.unwrap();
+
+        let broken_item = ExtractedItem {
+            action: CardAction::Create,
+            target_card_id: None,
+            title: "Куприн, Александр Иванович".into(),
+            shelf: "Книги".into(),
+            create_new_shelf: false,
+            item_type: "book".into(),
+            status: "хочу прочитать".into(),
+            rating: None,
+            summary: "русский писатель (1870—1938)".into(),
+            body_markdown: String::new(),
+            user_notes: None,
+            tags: vec!["книга".into()],
+            source_url: Some("https://ru.wikipedia.org/wiki/kuprin".into()),
+            search_query: None,
+            author_or_creator: Some("Володарский Всеволод Матвееви".into()),
+            year: Some(1938),
+            is_diary: false,
+        };
+        let created = mgr
+            .save_card(
+                &broken_item,
+                &EnrichedMetadata {
+                    aliases: vec!["Куприн (телесериал)".into()],
+                    ..Default::default()
+                },
+                Some("old-tv-cover.jpg"),
+                Some("Хочу прочитать книгу Куприна Яма."),
+                true,
+                AppLanguage::Ru,
+            )
+            .await
+            .unwrap();
+        let original_entry = mgr.get_card(&created.id).await.unwrap().unwrap();
+        let original_ts = original_entry.created_at;
+
+        // Simulate legacy 00:00 frontmatter timestamp on disk.
+        let legacy_md = std::fs::read_to_string(&created.file_path)
+            .unwrap()
+            .replace(
+                &format!(
+                    "created_time: \"{}\"",
+                    original_ts
+                        .with_timezone(&chrono::Local)
+                        .format("%H:%M")
+                ),
+                "created_time: \"00:00\"",
+            );
+        std::fs::write(&created.file_path, legacy_md).unwrap();
+
+        let fix_item = ExtractedItem {
+            action: CardAction::Update,
+            target_card_id: Some(created.id.clone()),
+            title: "Яма".into(),
+            shelf: "Книги".into(),
+            create_new_shelf: false,
+            item_type: "book".into(),
+            status: "хочу прочитать".into(),
+            rating: None,
+            summary: String::new(),
+            body_markdown: String::new(),
+            user_notes: None,
+            tags: vec!["классика".into()],
+            source_url: None,
+            search_query: None,
+            author_or_creator: Some("Александр Куприн".into()),
+            year: None,
+            is_diary: false,
+        };
+        let fixed_enriched = EnrichedMetadata {
+            title: Some("Яма".into()),
+            short_description: Some("повесть (роман) Александра Куприна".into()),
+            extract: Some("«Яма» — повесть Александра Куприна (1909).".into()),
+            author_or_creator: Some("Александра Куприна".into()),
+            year: Some(1909),
+            source_url: Some("https://ru.wikipedia.org/wiki/yama".into()),
+            aliases: vec!["Яма (повесть)".into()],
+            ..Default::default()
+        };
+
+        let updated = mgr
+            .upsert_card(
+                &fix_item,
+                &fixed_enriched,
+                Some("yama-cover.jpg"),
+                None,
+                None,
+                false,
+                AppLanguage::Ru,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(updated.title, "Яма");
+        assert!(updated.file_path.ends_with("Яма.md"));
+        assert!(!created.file_path.exists());
+        assert_eq!(
+            updated.cover_rel_path.as_deref(),
+            Some("assets/yama-cover.jpg")
+        );
+
+        let md = std::fs::read_to_string(&updated.file_path).unwrap();
+        assert!(md.contains("author_or_creator: \"Александр Куприн\""));
+        assert!(md.contains("year: 1909"));
+        assert!(!md.contains("Володарский"));
+        assert!(!md.contains("Куприн (телесериал)"));
+        assert!(md.contains("Хочу прочитать книгу Куприна Яма."));
+
+        let idx_entry = mgr.get_card(&created.id).await.unwrap().unwrap();
+        assert_eq!(idx_entry.created_at, original_ts);
 
         let _ = std::fs::remove_dir_all(&root);
     }

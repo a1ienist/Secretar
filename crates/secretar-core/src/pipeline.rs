@@ -232,6 +232,20 @@ impl SecretarPipeline {
         };
 
         let enriched = self.enricher.enrich(&query_item, lang).await;
+        let source_changed = enriched
+            .source_url
+            .as_deref()
+            .filter(|u| !u.trim().is_empty())
+            .map(|new_u| old.source_url.as_deref() != Some(new_u))
+            .unwrap_or(false);
+        let title_changed = enriched
+            .title
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .map(|new_t| {
+                crate::vault::normalize_key(new_t) != crate::vault::normalize_key(&entry.title)
+            })
+            .unwrap_or(false);
         let has_valid_cover = entry
             .cover_rel_path
             .as_deref()
@@ -239,7 +253,7 @@ impl SecretarPipeline {
             .map(|p| self.vault.vault_path().join(p).exists())
             .unwrap_or(false);
 
-        let cover_filename = if !has_valid_cover {
+        let cover_filename = if !has_valid_cover || source_changed || title_changed {
             if let Some(ref cover_url) = enriched.cover_url {
                 let cover_stem = format!(
                     "{}-{}",
@@ -566,10 +580,14 @@ impl SecretarPipeline {
                 // Deterministic binding on Telegram Reply-to-card so a small LLM never creates duplicates.
                 if let Some(ref target) = reply_target_card {
                     if item_idx == 0 {
+                        let prefer_new_title =
+                            crate::vault::should_prefer_new_title_on_update(target, &item);
                         item.action = CardAction::Update;
                         item.target_card_id = Some(target.id.clone());
                         item.shelf = target.shelf.clone();
-                        item.title = target.title.clone();
+                        if !prefer_new_title {
+                            item.title = target.title.clone();
+                        }
                         item.create_new_shelf = false;
                         item.is_diary = target.shelf.to_lowercase().contains("дневник")
                             || target.shelf.to_lowercase().contains("diary");
@@ -633,8 +651,12 @@ impl SecretarPipeline {
 
                 let mut enrich_query_item = item.clone();
                 if let Some(ref existing) = existing_match {
+                    let prefer_new_title =
+                        crate::vault::should_prefer_new_title_on_update(existing, &item);
                     enrich_query_item.shelf = existing.shelf.clone();
-                    enrich_query_item.title = existing.title.clone();
+                    if !prefer_new_title {
+                        enrich_query_item.title = existing.title.clone();
+                    }
                     enrich_query_item.is_diary =
                         existing.shelf.to_lowercase().contains("дневник")
                             || existing.shelf.to_lowercase().contains("diary");
@@ -771,10 +793,31 @@ impl SecretarPipeline {
                     .as_ref()
                     .and_then(|e| e.cover_rel_path.as_ref())
                     .is_some();
+                let old_source_url = existing_match.as_ref().and_then(|e| {
+                    std::fs::read_to_string(self.vault.vault_path().join(&e.rel_path))
+                        .ok()
+                        .and_then(|md| {
+                            crate::vault::markdown::parse_existing_card_sections(&md).source_url
+                        })
+                });
+                let source_changed = enriched
+                    .source_url
+                    .as_deref()
+                    .filter(|u| !u.trim().is_empty())
+                    .map(|new_u| old_source_url.as_deref() != Some(new_u))
+                    .unwrap_or(false);
+                let title_changed = existing_match
+                    .as_ref()
+                    .zip(enriched.title.as_deref().filter(|t| !t.trim().is_empty()))
+                    .map(|(e, new_t)| {
+                        crate::vault::normalize_key(new_t)
+                            != crate::vault::normalize_key(&e.title)
+                    })
+                    .unwrap_or(false);
 
                 let cover_filename = if let Some(ref local) = local_cover_filename {
                     Some(local.clone())
-                } else if !existing_has_cover {
+                } else if !existing_has_cover || source_changed || title_changed {
                     if let Some(ref cover_url) = enriched.cover_url {
                         let cover_stem = format!(
                             "{}-{}",

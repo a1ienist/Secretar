@@ -67,7 +67,8 @@ fn build_system_prompt_ru(shelves: &[ShelfInfo], existing_cards: &[CardIndexEntr
    - ОСТАВЛЯЙ исходную полку карточки (НИКОГДА не переноси отзыв на фильм в «Статьи» из-за слов «статья», «страничка» или «wikipedia»!);
    - обнови "status": "просмотрено" (для «Фильмы»/«Видео») или "прочитано" (для «Книги»/«Статьи»), если пользователь уже посмотрел/прочитал или поставил оценку;
    - укажи "rating" (число от 1 до 10 или null);
-   - впечатления и комментарии пользователя запиши в "user_notes".
+   - если пользователь просит исправить/переоформить неверную карточку (например, там указан автор или телесериал вместо книги), запиши в "title" правильное название произведения, в "author_or_creator" — автора/режиссёра, а "user_notes": null;
+   - личные впечатления и отзывы пользователя запиши в "user_notes"; НИКОГДА не записывай в "user_notes" технические просьбы боту вроде «обнови статью», «там написано телесериал», «исправь обложку».
 3. Для новых записей ставь "action": "create" и "target_card_id": null. Выбирай подходящую СУЩЕСТВУЮЩУЮ полку из списка (не плоди дубликаты вроде «Кино» вместо «Фильмы»). Ставь "create_new_shelf": true только если тема не подходит ни к одной полке.
    - Для КНИГ и ФИЛЬМОВ, если указан автор или режиссёр (например, «хочу прочитать повесть Куприна "Яма"», «книга Достоевского Идиот»), в "title" ВСЕГДА пиши НАЗВАНИЕ ПРОИЗВЕДЕНИЯ ("Яма", "Идиот"), а автора/режиссёра — в "author_or_creator" ("Александр Куприн", "Фёдор Достоевский"). НИКОГДА не ставь в "title" одну только фамилию автора!
 4. НЕ ВЫДУМЫВАЙ ССЫЛКИ: заполняй "source_url" ТОЛЬКО если URL буквально написан в сообщении пользователя, иначе null.
@@ -159,7 +160,8 @@ Rules:
    - KEEP the original shelf name (NEVER move a movie review into articles just because the user mentions "page" or "Wikipedia"!);
    - update "status": "watched" (for movies/videos) or "read" (for books/articles) if watched/read or rated;
    - set "rating" (number 1..10 or null);
-   - put the user's impressions/review in "user_notes".
+   - if the user asks to fix/correct a broken card (e.g. wrong title or TV series instead of book), put the corrected work title in "title", the author/director in "author_or_creator", and "user_notes": null;
+   - put the user's personal impressions/review in "user_notes"; NEVER copy meta-instructions to the bot like "update the article", "it says TV series", or "fix the cover" into "user_notes".
 3. For new entries, set "action": "create" and "target_card_id": null. Use English statuses: "to watch" (movies), "watch later" (videos), "to read" (books/articles), "recorded" (diary). Set "create_new_shelf": true only if no existing shelf fits.
    - For BOOKS and MOVIES when an author/director is mentioned (e.g. "read Dostoevsky's Idiot"), ALWAYS put the WORK TITLE in "title" ("The Idiot") and the author/director in "author_or_creator" ("Fyodor Dostoevsky"). NEVER put only the author's surname in "title"!
 4. NEVER fabricate URLs: fill "source_url" ONLY if a URL literally appears in the user's message, otherwise null.

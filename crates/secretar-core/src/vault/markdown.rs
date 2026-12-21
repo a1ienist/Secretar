@@ -103,6 +103,7 @@ pub struct ExistingCardData {
     pub status: Option<String>,
     pub rating: Option<f32>,
     pub created: Option<DateTime<Utc>>,
+    pub created_has_time: bool,
     pub source_url: Option<String>,
     pub cover_rel_path: Option<String>,
     pub attachment_rel_path: Option<String>,
@@ -550,9 +551,16 @@ fn parse_frontmatter(fm: &str, data: &mut ExistingCardData) {
         }
     }
 
+    let zero_time = NaiveTime::from_hms_opt(0, 0, 0).unwrap();
+    let has_real_full_dt = parsed_full_dt
+        .map(|dt| dt.with_timezone(&Local).time() != zero_time)
+        .unwrap_or(false);
+    let has_real_time = parsed_time.map(|t| t != zero_time).unwrap_or(false);
+    data.created_has_time = has_real_full_dt || has_real_time;
+
     data.created = parsed_full_dt.or_else(|| {
         let date = parsed_date?;
-        let time = parsed_time.unwrap_or_else(|| NaiveTime::from_hms_opt(0, 0, 0).unwrap());
+        let time = parsed_time.unwrap_or(zero_time);
         let naive = NaiveDateTime::new(date, time);
         Some(
             Local
