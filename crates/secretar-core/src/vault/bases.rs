@@ -1,7 +1,7 @@
 use crate::domain::ShelfInfo;
 
 pub const BASE_VERSION_MARKER: &str = "# secretar-base-v3";
-pub const HOME_VERSION_MARKER: &str = "secretar_home: 4";
+pub const HOME_VERSION_MARKER: &str = "secretar_home: 5";
 
 /// Generate a valid Obsidian Bases (`.base`) YAML file with a poster showcase gallery (`🎬 Витрина`),
 /// glass status pills (`✅ Просмотрено` / `📌 Не просмотрено`), and bilingual status filters.
@@ -11,6 +11,8 @@ pub fn render_shelf_base(shelf_name: &str, folder: &str) -> String {
 
     let status_pill_formula = if lower == "фильмы"
         || lower == "movies"
+        || lower == "аниме"
+        || lower == "anime"
         || lower == "видео"
         || lower == "videos"
     {
@@ -82,7 +84,76 @@ properties:
 "##
     );
 
-    let views = if lower == "фильмы" || lower == "movies" {
+    let views = if lower == "аниме" || lower == "anime" {
+        r#"views:
+  - type: cards
+    name: "🎌 Витрина"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 1.48
+    cardSize: 220
+    sort:
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.status_pill
+      - formula.meta_line
+
+  - type: cards
+    name: "📌 Хочу посмотреть"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 1.48
+    cardSize: 220
+    filters:
+      and:
+        - 'status != "просмотрено" && status != "watched"'
+    sort:
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.status_pill
+      - formula.meta_line
+
+  - type: cards
+    name: "✅ Просмотрено"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 1.48
+    cardSize: 220
+    filters:
+      and:
+        - 'status == "просмотрено" || status == "watched"'
+    sort:
+      - property: rating
+        direction: DESC
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.status_pill
+      - formula.meta_line
+
+  - type: table
+    name: "📋 Таблица"
+    sort:
+      - property: rating
+        direction: DESC
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.status_badge
+      - formula.rating_stars
+      - year
+      - author_or_creator
+      - tags
+      - formula.created_day
+"#
+        .to_string()
+    } else if lower == "фильмы" || lower == "movies" {
         r#"views:
   - type: cards
     name: "🎬 Витрина"
@@ -427,7 +498,9 @@ properties:
 
 fn shelf_icon(name: &str) -> &'static str {
     let lower = name.to_lowercase();
-    if lower.contains("фильм") || lower.contains("movie") {
+    if lower.contains("аниме") || lower.contains("anime") {
+        "🎌"
+    } else if lower.contains("фильм") || lower.contains("movie") {
         "🎬"
     } else if lower.contains("книг") || lower.contains("book") {
         "📚"
@@ -469,6 +542,17 @@ pub fn render_home_markdown(shelves: &[ShelfInfo]) -> String {
             "## 🎬 Что посмотреть\n\n![[{folder}/{name}.base#📌 Хочу посмотреть]]\n\n",
             folder = movies.folder,
             name = movies.name
+        ));
+    }
+
+    if let Some(anime) = shelves.iter().find(|s| {
+        let l = s.name.to_lowercase();
+        l == "аниме" || l == "anime"
+    }) {
+        out.push_str(&format!(
+            "## 🎌 Что посмотреть из аниме\n\n![[{folder}/{name}.base#📌 Хочу посмотреть]]\n\n",
+            folder = anime.folder,
+            name = anime.name
         ));
     }
 
@@ -537,6 +621,18 @@ mod tests {
     }
 
     #[test]
+    fn generated_anime_base_has_poster_showcase_and_pills() {
+        let yaml = render_shelf_base("Аниме", "Аниме");
+        assert!(yaml.starts_with(BASE_VERSION_MARKER));
+        assert!(yaml.contains("file.inFolder(\"Аниме\")"));
+        assert!(yaml.contains("imageAspectRatio: 1.48"));
+        assert!(yaml.contains("🎌 Витрина"));
+        assert!(yaml.contains("📌 Хочу посмотреть"));
+        assert!(yaml.contains("✅ Просмотрено"));
+        assert!(yaml.contains("status_pill"));
+    }
+
+    #[test]
     fn generated_home_dashboard_uses_glass_classes_and_embeds() {
         let md = render_home_markdown(&default_shelves());
         assert!(md.contains("secretar-dashboard"));
@@ -546,6 +642,7 @@ mod tests {
         assert!(md.contains("#secretar-calendar"));
         assert!(md.contains("> [!shelves]"));
         assert!(md.contains("![[Фильмы/Фильмы.base#📌 Хочу посмотреть]]"));
+        assert!(md.contains("![[Аниме/Аниме.base#📌 Хочу посмотреть]]"));
         assert!(md.contains("Secretar Midnight Glass"));
         assert!(md.contains("Secretar Frost Light"));
     }

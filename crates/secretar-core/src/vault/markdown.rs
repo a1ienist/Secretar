@@ -232,7 +232,12 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
     }
     if !data.author_or_creator.is_empty() {
         let lower_shelf = data.shelf.to_lowercase();
-        let label = if lower_shelf.contains("фильм")
+        let label = if lower_shelf.contains("аниме")
+            || lower_shelf.contains("anime")
+            || data.item_type == "anime"
+        {
+            if is_en { "Studio" } else { "Студия" }
+        } else if lower_shelf.contains("фильм")
             || lower_shelf.contains("movie")
             || data.item_type == "movie"
         {

@@ -3,20 +3,20 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const PLUGIN_ID: &str = "secretar-reader";
-pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v8 */";
+pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v9 */";
 
 const PLUGIN_MANIFEST_JSON: &str = r#"{
   "id": "secretar-reader",
   "name": "Secretar Reader",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "minAppVersion": "1.9.0",
-  "description": "100% local Liquid Glass reader with Chrome-style word-boundary search, 6+ fonts, custom assets/fonts/ loader, Bionic Reading, RSVP speed-reading, Obsidian Mobile polish, highlights («Мои отметки»), universal formats, and Calendar timeline.",
+  "description": "100% local Liquid Glass reader with Chrome-style word-boundary search, 6+ fonts, custom assets/fonts/ loader, Bionic Reading, RSVP speed-reading, Obsidian Mobile polish, highlights («Мои отметки»), universal formats, and Calendar timeline with Anime shelf.",
   "author": "Secretar",
   "isDesktopOnly": false
 }
 "#;
 
-const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v8 */
+const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v9 */
 .sr-root {
   display: flex;
   flex-direction: column;
@@ -1809,7 +1809,7 @@ body.theme-light .sr-cal-composer {
 }
 "#;
 
-const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v8 */
+const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v9 */
 "use strict";
 
 const { Plugin, FileView, ItemView, Modal, Notice, Platform, setIcon } = require("obsidian");
@@ -4464,6 +4464,7 @@ class SecretarImportModal extends Modal {
 const SHELF_COLORS = {
   "Дневник": "#a78bfa",
   "Фильмы": "#60a5fa",
+  "Аниме": "#fb7185",
   "Книги": "#34d399",
   "Видео": "#fbbf24",
   "Статьи": "#f472b6",
@@ -4473,6 +4474,7 @@ const SHELF_FILTERS = [
   { key: "all", label: "Все" },
   { key: "Дневник", label: "📔 Дневник" },
   { key: "Фильмы", label: "🎬 Фильмы" },
+  { key: "Аниме", label: "🎌 Аниме" },
   { key: "Книги", label: "📚 Книги" },
   { key: "Видео", label: "🎥 Видео" },
   { key: "Статьи", label: "📰 Статьи" },
@@ -5059,10 +5061,10 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(pdir.join("manifest.json")).unwrap())
                 .unwrap();
         assert_eq!(manifest["id"].as_str(), Some(PLUGIN_ID));
-        assert_eq!(manifest["version"].as_str(), Some("1.7.0"));
+        assert_eq!(manifest["version"].as_str(), Some("1.8.0"));
 
         let styles_css = std::fs::read_to_string(pdir.join("styles.css")).unwrap();
-        assert!(styles_css.starts_with("/* secretar-reader-v8 */"));
+        assert!(styles_css.starts_with("/* secretar-reader-v9 */"));
         assert!(styles_css.contains("user-select: text !important"));
         assert!(styles_css.contains("is-mobile-dock"));
         assert!(styles_css.contains("sr-rsvp-overlay"));
@@ -5070,7 +5072,7 @@ mod tests {
         assert!(styles_css.contains("is-current"));
 
         let main_js = std::fs::read_to_string(pdir.join("main.js")).unwrap();
-        assert!(main_js.starts_with("/* secretar-reader-v8 */"));
+        assert!(main_js.starts_with("/* secretar-reader-v9 */"));
         assert!(main_js.starts_with(PLUGIN_VERSION_MARKER));
         assert!(main_js.contains("parseMobi"));
         assert!(main_js.contains("parseRtf"));
@@ -5079,6 +5081,7 @@ mod tests {
         assert!(main_js.contains("renderMarksFootnote"));
         assert!(main_js.contains("SecretarCalendarView"));
         assert!(main_js.contains("Мои отметки"));
+        assert!(main_js.contains("Аниме"));
         assert!(main_js.contains("applyBionicReading"));
         assert!(main_js.contains("openRsvpOverlay"));
         assert!(main_js.contains("loadCustomVaultFonts"));

@@ -118,7 +118,35 @@ impl VaultManager {
         std::fs::create_dir_all(&self.files_dir)?;
         std::fs::create_dir_all(self.vault_path.join("Inbox"))?;
 
-        let shelves = self.load_shelves_unlocked()?;
+        let mut shelves = self.load_shelves_unlocked()?;
+        if !shelves
+            .iter()
+            .any(|s| normalize_key(&s.name) == "аниме" || normalize_key(&s.name) == "anime")
+        {
+            for shelf in &mut shelves {
+                let nl = normalize_key(&shelf.name);
+                if nl == "фильмы" || nl == "movies" {
+                    shelf.aliases.retain(|a| {
+                        let al = normalize_key(a);
+                        al != "аниме" && al != "анимэ" && al != "anime"
+                    });
+                }
+            }
+            if let Some(anime_shelf) = default_shelves()
+                .into_iter()
+                .find(|s| normalize_key(&s.name) == "аниме")
+            {
+                let insert_pos = shelves
+                    .iter()
+                    .position(|s| {
+                        let nl = normalize_key(&s.name);
+                        nl == "фильмы" || nl == "movies"
+                    })
+                    .map(|idx| idx + 1)
+                    .unwrap_or(shelves.len());
+                shelves.insert(insert_pos, anime_shelf);
+            }
+        }
         self.save_shelves_unlocked(&shelves)?;
 
         for shelf in &shelves {
@@ -610,6 +638,8 @@ impl VaultManager {
             {
                 let sl = shelf_name.to_lowercase();
                 status = if sl.contains("фильм")
+                    || sl.contains("аниме")
+                    || sl.contains("anime")
                     || sl.contains("видео")
                     || sl.contains("movie")
                     || sl.contains("video")
@@ -1632,7 +1662,9 @@ fn split_filename_ext(name: &str) -> (String, String) {
 
 fn guess_item_type(shelf: &str) -> String {
     let sl = shelf.to_lowercase();
-    if sl.contains("фильм") || sl.contains("movie") {
+    if sl.contains("аниме") || sl.contains("anime") {
+        "anime".to_string()
+    } else if sl.contains("фильм") || sl.contains("movie") {
         "movie".to_string()
     } else if sl.contains("книг") || sl.contains("book") {
         "book".to_string()
@@ -1649,7 +1681,12 @@ fn guess_item_type(shelf: &str) -> String {
 
 fn completed_status_for_shelf(shelf: &str, lang: AppLanguage) -> String {
     let sl = shelf.to_lowercase();
-    if sl.contains("фильм") || sl.contains("видео") || sl.contains("movie") || sl.contains("video")
+    if sl.contains("фильм")
+        || sl.contains("аниме")
+        || sl.contains("anime")
+        || sl.contains("видео")
+        || sl.contains("movie")
+        || sl.contains("video")
     {
         match lang {
             AppLanguage::Ru => "просмотрено",
@@ -1672,7 +1709,11 @@ fn completed_status_for_shelf(shelf: &str, lang: AppLanguage) -> String {
 
 fn backlog_status_for_shelf(shelf: &str, lang: AppLanguage) -> String {
     let sl = shelf.to_lowercase();
-    if sl.contains("фильм") || sl.contains("movie") {
+    if sl.contains("фильм")
+        || sl.contains("аниме")
+        || sl.contains("anime")
+        || sl.contains("movie")
+    {
         match lang {
             AppLanguage::Ru => "хочу посмотреть",
             AppLanguage::En => "to watch",
@@ -1702,7 +1743,11 @@ fn default_status_for_lang(shelf: &ShelfInfo, lang: AppLanguage) -> String {
         return shelf.default_status.clone();
     }
     let sl = shelf.name.to_lowercase();
-    if sl.contains("фильм") || sl.contains("movie") {
+    if sl.contains("фильм")
+        || sl.contains("аниме")
+        || sl.contains("anime")
+        || sl.contains("movie")
+    {
         "to watch".to_string()
     } else if sl.contains("книг") || sl.contains("book") || sl.contains("стат") || sl.contains("article") {
         "to read".to_string()

@@ -311,8 +311,6 @@ pub fn default_shelves() -> Vec<ShelfInfo> {
                 "сериал",
                 "сериалы",
                 "мультфильм",
-                "анимэ",
-                "аниме",
                 "movie",
                 "movies",
                 "film",
@@ -322,6 +320,17 @@ pub fn default_shelves() -> Vec<ShelfInfo> {
             .into_iter()
             .map(String::from)
             .collect(),
+            default_status: "хочу посмотреть".to_string(),
+        },
+        ShelfInfo {
+            name: "Аниме".to_string(),
+            folder: "Аниме".to_string(),
+            description: "Аниме-сериалы и полнометражное аниме (данные и постеры с Shikimori)."
+                .to_string(),
+            aliases: vec!["аниме", "анимэ", "anime", "онгоинг", "манга", "тайтл"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
             default_status: "хочу посмотреть".to_string(),
         },
         ShelfInfo {

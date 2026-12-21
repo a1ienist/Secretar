@@ -2266,6 +2266,8 @@ impl Enricher for HybridEnricher {
             || type_lower == "series"
             || type_lower == "anime"
             || shelf_lower.contains("фильм")
+            || shelf_lower.contains("аниме")
+            || shelf_lower.contains("anime")
             || shelf_lower.contains("movie")
         {
             let explicit_anime = is_anime_item(item);
@@ -2474,7 +2476,10 @@ pub fn is_anime_item(item: &ExtractedItem) -> bool {
         let l = s.to_lowercase();
         l.contains("аниме") || l.contains("anime")
     };
-    has_kw(&item.title) || has_kw(&item.summary) || item.tags.iter().any(|t| has_kw(t))
+    has_kw(&item.shelf)
+        || has_kw(&item.title)
+        || has_kw(&item.summary)
+        || item.tags.iter().any(|t| has_kw(t))
 }
 
 fn pick_matching_shikimori_anime(

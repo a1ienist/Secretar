@@ -73,6 +73,8 @@ pub fn looks_like_vault_question(text: &str) -> bool {
         "что почитать",
         "что глянуть",
         "какой фильм",
+        "какое аниме",
+        "какие аниме",
         "какую книгу",
         "какую статью",
         "посоветуй",
@@ -104,6 +106,7 @@ pub fn looks_like_vault_question(text: &str) -> bool {
         "recommend me",
         "recommend a ",
         "suggest a movie",
+        "suggest an anime",
         "suggest a book",
         "what did i save",
         "what have i saved",
@@ -112,10 +115,12 @@ pub fn looks_like_vault_question(text: &str) -> bool {
         "summarize my thoughts",
         "what did i write about",
         "which movies",
+        "which anime",
         "which books",
         "which articles",
         "how many cards",
         "how many movies",
+        "how many anime",
         "how many books",
         "remind me what i saved",
     ];
@@ -130,8 +135,8 @@ pub fn looks_like_vault_question(text: &str) -> bool {
             "have", "do",
         ];
         const MEMORY_KEYWORDS: &[&str] = &[
-            "фильм", "кино", "книг", "стат", "видео", "дневник", "заметк", "полк", "баз", "сохран",
-            "смотре", "чита", "писал", "думал", "оценк", "movie", "film", "book", "article",
+            "фильм", "кино", "аниме", "книг", "стат", "видео", "дневник", "заметк", "полк", "баз", "сохран",
+            "смотре", "чита", "писал", "думал", "оценк", "movie", "film", "anime", "book", "article",
             "video", "diary", "note", "shelf", "saved", "watch", "read", "wrote", "rated", "vault",
         ];
         let starts_interrogative = INTERROGATIVES
@@ -228,6 +233,7 @@ pub fn rank_cards_for_query(
             let entry_shelf = entry.shelf.to_lowercase();
             if entry_shelf.contains(target_shelf)
                 || (target_shelf == "фильм" && entry_shelf.contains("movie"))
+                || (target_shelf == "аниме" && entry_shelf.contains("anime"))
                 || (target_shelf == "книг" && entry_shelf.contains("book"))
                 || (target_shelf == "стат" && entry_shelf.contains("article"))
                 || (target_shelf == "видео" && entry_shelf.contains("video"))
@@ -383,7 +389,9 @@ fn light_stem(word: &str) -> String {
 }
 
 fn detect_shelf_intent(lower_q: &str) -> Option<&'static str> {
-    if lower_q.contains("фильм")
+    if lower_q.contains("аниме") || lower_q.contains("anime") {
+        Some("аниме")
+    } else if lower_q.contains("фильм")
         || lower_q.contains("кино")
         || lower_q.contains("посмотреть")
         || lower_q.contains("глянуть")

@@ -198,7 +198,9 @@ impl SecretarPipeline {
         let sl = entry.shelf.to_lowercase();
         let is_diary = sl.contains("дневник") || sl.contains("diary");
         let item_type = old.item_type.clone().unwrap_or_else(|| {
-            if sl.contains("фильм") || sl.contains("movie") {
+            if sl.contains("аниме") || sl.contains("anime") {
+                "anime".to_string()
+            } else if sl.contains("фильм") || sl.contains("movie") {
                 "movie".to_string()
             } else if sl.contains("книг") || sl.contains("book") {
                 "book".to_string()
@@ -701,6 +703,21 @@ impl SecretarPipeline {
                 } else {
                     self.enricher.enrich(&enrich_query_item, lang).await
                 };
+
+                // Automatically route Shikimori-verified anime onto the dedicated `Аниме` shelf.
+                if item.action == CardAction::Create
+                    && enriched
+                        .source_url
+                        .as_deref()
+                        .map(|u| u.contains("shikimori.one"))
+                        .unwrap_or(false)
+                {
+                    let sl = item.shelf.to_lowercase();
+                    if sl.contains("фильм") || sl.contains("movie") {
+                        item.shelf = "Аниме".to_string();
+                        item.item_type = "anime".to_string();
+                    }
+                }
 
                 // Ensure document metadata and extracted text feed into the card & digest.
                 if let Some(ref doc) = parsed_doc {

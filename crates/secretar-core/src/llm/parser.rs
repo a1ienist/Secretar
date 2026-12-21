@@ -181,10 +181,13 @@ fn promote_status_for_rating(
     let shelf_lower = shelf.to_lowercase();
     let type_lower = item_type.to_lowercase();
     if shelf_lower.contains("фильм")
+        || shelf_lower.contains("аниме")
+        || shelf_lower.contains("anime")
         || shelf_lower.contains("видео")
         || shelf_lower.contains("movie")
         || shelf_lower.contains("video")
         || type_lower == "movie"
+        || type_lower == "anime"
         || type_lower == "video"
     {
         Some(match lang {

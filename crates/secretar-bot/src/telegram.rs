@@ -76,10 +76,19 @@ pub fn card_actions_keyboard(
     let toggle_label = match (completed, lang) {
         (true, AppLanguage::Ru) => "↩️ В отложенные",
         (true, AppLanguage::En) => "↩️ Move to backlog",
-        (false, AppLanguage::Ru) if sl.contains("фильм") || sl.contains("видео") => {
+        (false, AppLanguage::Ru)
+            if sl.contains("фильм") || sl.contains("аниме") || sl.contains("видео") =>
+        {
             "✅ Просмотрено"
         }
-        (false, AppLanguage::En) if sl.contains("фильм") || sl.contains("movie") || sl.contains("видео") || sl.contains("video") => {
+        (false, AppLanguage::En)
+            if sl.contains("фильм")
+                || sl.contains("movie")
+                || sl.contains("аниме")
+                || sl.contains("anime")
+                || sl.contains("видео")
+                || sl.contains("video") =>
+        {
             "✅ Watched"
         }
         (false, AppLanguage::Ru) if sl.contains("книг") || sl.contains("стат") => "✅ Прочитано",
@@ -939,11 +948,11 @@ Switch back to Russian anytime with /lang ru\n\n{}",
                         let text = match new_lang {
                             AppLanguage::En => {
                                 "🌐 Language switched to English!\n\
-Whisper, LLM, Obsidian cards, and article/movie search now use English sources (OpenAlex, DOAJ, EN Wikipedia)."
+Whisper, LLM, Obsidian cards, and article/movie/anime search now use English sources (OpenAlex, DOAJ, EN Wikipedia, Shikimori)."
                             }
                             AppLanguage::Ru => {
                                 "🌐 Язык переключён на русский!\n\
-Whisper, LLM, карточки Obsidian и поиск статей/фильмов теперь используют русские источники (КиберЛенинка, RU Wikipedia)."
+Whisper, LLM, карточки Obsidian и поиск статей/фильмов/аниме теперь используют русские источники (КиберЛенинка, RU Wikipedia, Shikimori)."
                             }
                         };
                         bot.send_message(msg.chat.id, text).await?;
