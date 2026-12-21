@@ -848,6 +848,7 @@ impl HybridEnricher {
         }
 
         let mut best: Option<(i32, usize, String, EnrichedMetadata)> = None;
+        let mut fallback_cover: Option<String> = None;
         for (rank, hit) in candidates.into_iter().enumerate() {
             let title = hit.title;
             let Some(meta) = self.wiki_fetch_summary(lang, &title, target_title).await else {
@@ -865,6 +866,10 @@ impl HybridEnricher {
             let extract_prefix: String = extract.chars().take(240).collect();
             let bio_check_text = format!("{desc} {extract_prefix}");
             if is_person_biography_desc(&title, &bio_check_text) {
+                continue;
+            }
+            let extract_lead: String = extract.chars().take(160).collect();
+            if !title_matches_target(&title, &extract_lead, target_title) {
                 continue;
             }
 
@@ -905,6 +910,12 @@ impl HybridEnricher {
                 WikiLookupMode::General => {}
             }
 
+            if fallback_cover.is_none() {
+                if let Some(ref img) = meta.cover_url {
+                    fallback_cover = Some(img.clone());
+                }
+            }
+
             let is_better = match &best {
                 None => true,
                 Some((best_score, best_rank, _, _)) => {
@@ -916,7 +927,12 @@ impl HybridEnricher {
             }
         }
 
-        best.map(|(_, _, t, m)| (t, m))
+        best.map(|(_, _, t, mut m)| {
+            if m.cover_url.is_none() {
+                m.cover_url = fallback_cover;
+            }
+            (t, m)
+        })
     }
 
     async fn enrich_wikipedia(
@@ -1453,9 +1469,7 @@ pub fn is_screen_adaptation_desc(text: &str) -> bool {
     .any(|kw| lower.contains(kw))
 }
 
-/// Count unique meaningful query stems (`>= 4` chars, 5-char stem prefix) found in `text`.
-pub fn query_relevance_score(text: &str, query: &str) -> usize {
-    let text_lower = text.to_lowercase().replace('ё', "е");
+fn meaningful_stems(query: &str) -> Vec<String> {
     let mut stems: Vec<String> = Vec::new();
     for raw in query.split_whitespace() {
         let cleaned: String = raw
@@ -1473,6 +1487,48 @@ pub fn query_relevance_score(text: &str, query: &str) -> usize {
         }
     }
     stems
+}
+
+fn meaningful_stem_count(query: &str) -> usize {
+    meaningful_stems(query).len()
+}
+
+/// Hard title-relevance gate ensuring a Wikipedia page actually matches the requested work title
+/// (e.g. preventing "Атака тиранов" from matching "Голодные игры: Сойка-пересмешница. Часть 2" or "Атака клонов").
+pub fn title_matches_target(wiki_title: &str, extract_lead: &str, target_title: &str) -> bool {
+    let norm_target = normalize_match_text(target_title);
+    if norm_target.is_empty() {
+        return false;
+    }
+    let clean_raw = clean_wiki_title(wiki_title);
+    let clean_t = normalize_match_text(&clean_raw);
+    if clean_t == norm_target {
+        return true;
+    }
+    if norm_target.chars().count() >= 3
+        && !clean_t.is_empty()
+        && (clean_t.contains(&norm_target) || norm_target.contains(&clean_t))
+    {
+        return true;
+    }
+    let total_stems = meaningful_stem_count(target_title);
+    let title_stems = query_relevance_score(&clean_raw, target_title);
+    let lead_stems = query_relevance_score(extract_lead, target_title);
+    let best_stems = title_stems.max(lead_stems);
+    let required = if total_stems == 0 {
+        1
+    } else if total_stems <= 2 {
+        total_stems
+    } else {
+        (total_stems * 2).div_ceil(3)
+    };
+    best_stems >= required
+}
+
+/// Count unique meaningful query stems (`>= 4` chars, 5-char stem prefix) found in `text`.
+pub fn query_relevance_score(text: &str, query: &str) -> usize {
+    let text_lower = text.to_lowercase().replace('ё', "е");
+    meaningful_stems(query)
         .into_iter()
         .filter(|stem| text_lower.contains(stem.as_str()))
         .count()
@@ -1806,7 +1862,9 @@ pub fn clean_wiki_title(title: &str) -> String {
                 || inside.contains("игра")
                 || inside.contains("game")
                 || inside.contains("мультфильм")
-                || inside.contains("аниме");
+                || inside.contains("аниме")
+                || inside.contains("манга")
+                || inside.contains("manga");
             if is_disambig {
                 return trimmed[..open].trim().to_string();
             }
@@ -2598,5 +2656,34 @@ mod tests {
             is_diary: false,
         };
         assert!(is_series_item(&series_item));
+    }
+
+    #[test]
+    fn rejects_unrelated_title_for_movie_and_matches_attack_on_titan() {
+        assert!(!title_matches_target(
+            "Голодные игры: Сойка-пересмешница. Часть 2",
+            "«Голодные игры: Сойка-пересмешница. Часть 2» — американский боевик-антиутопия 2015 года",
+            "Атака тиранов"
+        ));
+        assert!(!title_matches_target(
+            "Звёздные войны. Эпизод II: Атака клонов",
+            "«Атака клонов» — фильм Джорджа Лукаса",
+            "Атака тиранов"
+        ));
+        assert!(title_matches_target(
+            "Атака титанов (аниме-сериал)",
+            "«Атака титанов» — японский аниме-сериал",
+            "Атака титанов"
+        ));
+        assert!(title_matches_target(
+            "Атака на титанов (манга)",
+            "«Атака на титанов», также возможен вариант «Атака титанов»",
+            "Атака титанов"
+        ));
+        assert!(title_matches_target(
+            "L.A. Confidential (film)",
+            "L.A. Confidential is a 1997 film",
+            "LA Confidential"
+        ));
     }
 }
