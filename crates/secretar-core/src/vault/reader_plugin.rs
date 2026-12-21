@@ -3,20 +3,20 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const PLUGIN_ID: &str = "secretar-reader";
-pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v7 */";
+pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v8 */";
 
 const PLUGIN_MANIFEST_JSON: &str = r#"{
   "id": "secretar-reader",
   "name": "Secretar Reader",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "minAppVersion": "1.9.0",
-  "description": "100% local Liquid Glass reader with 6+ fonts, custom assets/fonts/ loader, Bionic Reading, RSVP speed-reading, Obsidian Mobile polish, highlights («Мои отметки»), universal formats, and Calendar timeline.",
+  "description": "100% local Liquid Glass reader with Chrome-style word-boundary search, 6+ fonts, custom assets/fonts/ loader, Bionic Reading, RSVP speed-reading, Obsidian Mobile polish, highlights («Мои отметки»), universal formats, and Calendar timeline.",
   "author": "Secretar",
   "isDesktopOnly": false
 }
 "#;
 
-const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v7 */
+const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v8 */
 .sr-root {
   display: flex;
   flex-direction: column;
@@ -156,21 +156,111 @@ body.theme-light .sr-icon-btn:hover {
   line-height: 1;
 }
 
+.sr-search-bar {
+  position: absolute;
+  top: 50px;
+  right: 14px;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 8px;
+  border-radius: 12px;
+  background: var(--sg-glass-elevated, var(--background-secondary));
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid var(--sg-glass-border-hover, var(--background-modifier-border));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+.sr-search-bar.is-hidden {
+  display: none;
+}
+
 .sr-search-input {
-  width: 170px;
+  width: 185px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 8px;
   font-size: 0.82rem;
   color: var(--text-normal);
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid transparent;
   outline: none;
-  transition: width 180ms ease, border-color 150ms ease;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+body.theme-light .sr-search-input {
+  background: rgba(15, 23, 42, 0.06);
 }
 
 .sr-search-input:focus {
   border-color: var(--interactive-accent);
+}
+
+.sr-search-count {
+  min-width: 44px;
+  text-align: center;
+  font-family: var(--font-interface);
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.sr-search-count.is-empty {
+  color: #f87171;
+}
+
+.sr-search-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--sg-glass-border, var(--background-modifier-border));
+  opacity: 0.8;
+  margin: 0 2px;
+}
+
+.sr-search-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 7px !important;
+  border-radius: 7px !important;
+  font-size: 0.72rem;
+  font-weight: 620;
+  color: var(--text-muted);
+  background: transparent;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.sr-search-mode-btn:hover {
+  background: rgba(255, 255, 255, 0.09) !important;
+  color: var(--text-normal) !important;
+}
+
+body.theme-light .sr-search-mode-btn:hover {
+  background: rgba(15, 23, 42, 0.07) !important;
+}
+
+.sr-search-mode-btn.is-active {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.22) !important;
+  color: var(--interactive-accent) !important;
+}
+
+.sr-search-bar .sr-icon-btn {
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+.sr-search-bar .sr-icon-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+  pointer-events: none;
 }
 
 .sr-search-input.is-hidden {
@@ -355,10 +445,7 @@ body.theme-light .sr-seg {
 
 .sr-toc-item {
   position: relative;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  display: block;
   padding: 8px 16px 8px 18px;
   font-size: 0.84rem;
   line-height: 1.38;
@@ -367,6 +454,14 @@ body.theme-light .sr-seg {
   user-select: none;
   border-left: 2.5px solid transparent;
   transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.sr-toc-item-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sr-toc-item:hover {
@@ -951,10 +1046,18 @@ body.theme-light .sr-rsvp-progress {
 }
 
 .sr-article mark.sg-hl {
-  background: rgba(251, 191, 36, 0.42);
+  background: rgba(251, 191, 36, 0.34);
   color: inherit;
   border-radius: 3px;
-  padding: 0 2px;
+  padding: 0 1px;
+  transition: background 120ms ease, box-shadow 120ms ease;
+}
+
+.sr-article mark.sg-hl.is-current {
+  background: rgba(249, 115, 22, 0.72);
+  color: #fff;
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.45);
+  border-radius: 3px;
 }
 
 .sr-article mark.sr-hl-saved {
@@ -1678,6 +1781,15 @@ body.theme-light .sr-cal-composer {
     right: 10px;
     width: auto;
   }
+  .sr-search-bar {
+    left: 10px;
+    right: 10px;
+  }
+  .sr-search-input {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 90px;
+  }
   .sr-footer-nav {
     flex-direction: column;
   }
@@ -1697,7 +1809,7 @@ body.theme-light .sr-cal-composer {
 }
 "#;
 
-const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v7 */
+const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v8 */
 "use strict";
 
 const { Plugin, FileView, ItemView, Modal, Notice, Platform, setIcon } = require("obsidian");
@@ -2660,6 +2772,9 @@ class SecretarReaderView extends FileView {
     this.drawerTab = "toc";
     this.popoverOpen = false;
     this.searchOpen = false;
+    this.searchMatches = [];
+    this.searchIdx = -1;
+    this.searchWholeWord = false;
     this.txtContent = "";
     this.pendingSelectionText = "";
     this.keyHandler = null;
@@ -2769,7 +2884,17 @@ class SecretarReaderView extends FileView {
     this.keyHandler = (ev) => {
       if (!this.contentEl.isShown()) return;
       if (this.rsvpOverlayEl && !this.rsvpOverlayEl.hasClass("is-hidden")) {
-        if (ev.key === "Escape") {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") {
+        ev.preventDefault();
+        this.toggleSearch(true);
+        return;
+      }
+      if (ev.key === "F3" && this.searchOpen) {
+        ev.preventDefault();
+        this.stepSearch(ev.shiftKey ? -1 : 1);
+        return;
+      }
+      if (ev.key === "Escape") {
           ev.preventDefault();
           this.closeRsvpOverlay();
           return;
@@ -2789,6 +2914,16 @@ class SecretarReaderView extends FileView {
           this.stepRsvp(15);
           return;
         }
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") {
+        ev.preventDefault();
+        this.toggleSearch(true);
+        return;
+      }
+      if (ev.key === "F3" && this.searchOpen) {
+        ev.preventDefault();
+        this.stepSearch(ev.shiftKey ? -1 : 1);
         return;
       }
       if (ev.key === "Escape") {
@@ -2915,14 +3050,7 @@ class SecretarReaderView extends FileView {
 
     const right = bar.createDiv({ cls: "sr-topbar-right" });
 
-    this.searchInput = right.createEl("input", {
-      cls: "sr-search-input is-hidden",
-      type: "search",
-      placeholder: "Поиск в главе…",
-    });
-    this.searchInput.addEventListener("input", () => this.highlightSearch(this.searchInput.value));
-
-    this.searchBtn = this.makeIconBtn(right, "search", "Поиск", () => {
+    this.searchBtn = this.makeIconBtn(right, "search", "Поиск (Ctrl+F)", () => {
       this.toggleSearch(!this.searchOpen);
     });
 
@@ -2957,6 +3085,50 @@ class SecretarReaderView extends FileView {
     const progTrack = bar.createDiv({ cls: "sr-progress-track" });
     this.progressFillEl = progTrack.createDiv({ cls: "sr-progress-fill" });
 
+    /* --- Floating Chrome-style Find Bar --- */
+    this.searchBarEl = this.contentEl.createDiv({ cls: "sr-search-bar is-hidden" });
+    this.searchInput = this.searchBarEl.createEl("input", {
+      cls: "sr-search-input",
+      type: "search",
+      placeholder: "Поиск в главе…",
+    });
+    this.searchInput.addEventListener("input", () => this.highlightSearch(this.searchInput.value));
+    this.searchInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        this.stepSearch(ev.shiftKey ? -1 : 1);
+      } else if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        this.stepSearch(1);
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        this.stepSearch(-1);
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        this.toggleSearch(false);
+      }
+    });
+    this.searchCountEl = this.searchBarEl.createSpan({ cls: "sr-search-count" });
+    this.searchWordBtn = this.searchBarEl.createEl("button", { cls: "sr-search-mode-btn", text: "Слово" });
+    this.searchWordBtn.setAttribute("title", "Только слово целиком");
+    this.searchWordBtn.addEventListener("click", () => {
+      this.searchWholeWord = !this.searchWholeWord;
+      this.searchWordBtn.toggleClass("is-active", this.searchWholeWord);
+      this.highlightSearch(this.searchInput.value);
+      this.searchInput.focus();
+    });
+    this.searchBarEl.createDiv({ cls: "sr-search-sep" });
+    this.searchPrevBtn = this.makeIconBtn(this.searchBarEl, "chevron-up", "Предыдущее (Shift+Enter / ↑)", () => {
+      this.stepSearch(-1);
+    });
+    this.searchNextBtn = this.makeIconBtn(this.searchBarEl, "chevron-down", "Следующее (Enter / ↓)", () => {
+      this.stepSearch(1);
+    });
+    this.searchCloseBtn = this.makeIconBtn(this.searchBarEl, "x", "Закрыть (Esc)", () => {
+      this.toggleSearch(false);
+    });
+    this.updateSearchControls();
+
     /* --- Aa Typography Popover --- */
     this.popoverEl = this.contentEl.createDiv({ cls: "sr-popover is-hidden" });
     this.buildTypographyPopover();
@@ -2987,7 +3159,8 @@ class SecretarReaderView extends FileView {
 
     this.tocListEl = this.tocEl.createDiv({ cls: "sr-toc-list" });
     this.tocItems = this.book.chapters.map((ch, idx) => {
-      const item = this.tocListEl.createDiv({ cls: "sr-toc-item", text: ch.label });
+      const item = this.tocListEl.createDiv({ cls: "sr-toc-item" });
+      item.createSpan({ cls: "sr-toc-item-text", text: ch.label });
       item.setAttribute("role", "button");
       item.setAttribute("tabindex", "0");
       item.setAttribute("title", ch.label);
@@ -3460,7 +3633,7 @@ class SecretarReaderView extends FileView {
         if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
         const p = node.parentElement;
         if (!p) return NodeFilter.FILTER_REJECT;
-        if (p.closest("pre, code, script, style, .sr-marks-footnote, .sr-footer-nav, .sr-book-meta, b.sr-bio")) {
+        if (p.closest("pre, code, script, style, mark.sg-hl, .sr-marks-footnote, .sr-footer-nav, .sr-book-meta, b.sr-bio")) {
           return NodeFilter.FILTER_REJECT;
         }
         return NodeFilter.FILTER_ACCEPT;
@@ -3662,10 +3835,22 @@ class SecretarReaderView extends FileView {
 
   toggleSearch(open) {
     this.searchOpen = open;
-    this.searchInput.toggleClass("is-hidden", !open);
-    this.searchBtn.toggleClass("is-active", open);
-    if (open) { this.searchInput.focus(); this.searchInput.select(); }
-    else { this.searchInput.value = ""; this.highlightSearch(""); }
+    if (this.searchBarEl) this.searchBarEl.toggleClass("is-hidden", !open);
+    if (this.searchBtn) this.searchBtn.toggleClass("is-active", open);
+    if (open) {
+      if (this.searchInput) {
+        this.searchInput.focus();
+        this.searchInput.select();
+        if (this.searchInput.value.trim().length >= 2) {
+          this.highlightSearch(this.searchInput.value);
+        } else {
+          this.updateSearchControls();
+        }
+      }
+    } else {
+      if (this.searchInput) this.searchInput.value = "";
+      this.highlightSearch("");
+    }
   }
 
   toggleTxtEdit() {
@@ -3691,40 +3876,127 @@ class SecretarReaderView extends FileView {
     await this.renderCurrentChapter(0, anchorId || null);
   }
 
+  updateSearchControls() {
+    const q = this.searchInput ? this.searchInput.value.trim() : "";
+    const total = this.searchMatches ? this.searchMatches.length : 0;
+    if (this.searchCountEl) {
+      if (q.length < 2) {
+        this.searchCountEl.setText("");
+        this.searchCountEl.removeClass("is-empty");
+      } else if (total === 0) {
+        this.searchCountEl.setText("0 / 0");
+        this.searchCountEl.addClass("is-empty");
+      } else {
+        this.searchCountEl.setText((this.searchIdx + 1) + " / " + total);
+        this.searchCountEl.removeClass("is-empty");
+      }
+    }
+    if (this.searchPrevBtn) this.searchPrevBtn.disabled = total === 0;
+    if (this.searchNextBtn) this.searchNextBtn.disabled = total === 0;
+  }
+
+  focusSearchMatch(idx) {
+    if (!this.searchMatches || this.searchMatches.length === 0) {
+      this.searchIdx = -1;
+      this.updateSearchControls();
+      return;
+    }
+    const len = this.searchMatches.length;
+    const clamped = ((idx % len) + len) % len;
+    this.searchMatches.forEach((m) => m.removeClass("is-current"));
+    const target = this.searchMatches[clamped];
+    target.addClass("is-current");
+    this.searchIdx = clamped;
+    this.updateSearchControls();
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  stepSearch(delta) {
+    if (!this.searchMatches || this.searchMatches.length === 0) return;
+    const base = this.searchIdx >= 0 ? this.searchIdx : 0;
+    this.focusSearchMatch(base + delta);
+  }
+
   highlightSearch(query) {
     if (!this.articleEl) return;
+    const hadBionic = Boolean(this.plugin.data.bionicReading && this.articleEl.hasClass("is-bionic"));
+    if (hadBionic) this.clearBionicReading(this.articleEl);
+
     this.articleEl.querySelectorAll("mark.sg-hl").forEach((m) => {
       const parent = m.parentNode;
+      if (!parent) return;
       parent.replaceChild(document.createTextNode(m.textContent || ""), m);
       parent.normalize();
     });
+    this.searchMatches = [];
+    this.searchIdx = -1;
+
     const q = (query || "").trim();
-    if (q.length < 2) return;
-    const lowerQ = q.toLowerCase();
-    const walker = document.createTreeWalker(this.articleEl, NodeFilter.SHOW_TEXT);
-    const hits = [];
+    if (q.length < 2) {
+      if (hadBionic) this.applyBionicReading(this.articleEl);
+      this.updateSearchControls();
+      return;
+    }
+
+    const normQ = q.toLowerCase().replace(/ё/g, "е");
+    const isWordChar = (ch) => Boolean(ch && /[\p{L}\p{N}_]/u.test(ch));
+
+    const walker = document.createTreeWalker(this.articleEl, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => {
+        if (!node.nodeValue || node.nodeValue.length < normQ.length) return NodeFilter.FILTER_REJECT;
+        const p = node.parentElement;
+        if (!p || p.closest(".sr-footer-nav, script, style")) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const textNodes = [];
     let node;
-    while ((node = walker.nextNode())) {
-      if (node.nodeValue && node.nodeValue.toLowerCase().includes(lowerQ)) hits.push(node);
+    while ((node = walker.nextNode())) textNodes.push(node);
+
+    for (const tn of textNodes) {
+      const raw = tn.nodeValue;
+      const normRaw = raw.toLowerCase().replace(/ё/g, "е");
+      const ranges = [];
+      let from = 0;
+      while (from <= normRaw.length - normQ.length) {
+        const idx = normRaw.indexOf(normQ, from);
+        if (idx < 0) break;
+        const prevCh = idx > 0 ? raw[idx - 1] : "";
+        const nextIdx = idx + normQ.length;
+        const nextCh = nextIdx < raw.length ? raw[nextIdx] : "";
+        const startsWord = !isWordChar(prevCh);
+        const endsWord = !this.searchWholeWord || !isWordChar(nextCh);
+        if (startsWord && endsWord) {
+          ranges.push([idx, nextIdx]);
+          from = nextIdx;
+        } else {
+          from = idx + 1;
+        }
+      }
+      if (ranges.length === 0) continue;
+
+      const frag = document.createDocumentFragment();
+      let cursor = 0;
+      for (const [start, end] of ranges) {
+        if (start > cursor) frag.appendChild(document.createTextNode(raw.slice(cursor, start)));
+        const mark = document.createElement("mark");
+        mark.className = "sg-hl";
+        mark.textContent = raw.slice(start, end);
+        frag.appendChild(mark);
+        this.searchMatches.push(mark);
+        cursor = end;
+      }
+      if (cursor < raw.length) frag.appendChild(document.createTextNode(raw.slice(cursor)));
+      tn.parentNode?.replaceChild(frag, tn);
     }
-    let firstMark = null;
-    for (const tn of hits) {
-      const text = tn.nodeValue;
-      const idx = text.toLowerCase().indexOf(lowerQ);
-      if (idx < 0) continue;
-      const before = document.createTextNode(text.slice(0, idx));
-      const mark = document.createElement("mark");
-      mark.className = "sg-hl";
-      mark.textContent = text.slice(idx, idx + q.length);
-      const after = document.createTextNode(text.slice(idx + q.length));
-      const parent = tn.parentNode;
-      parent.insertBefore(before, tn);
-      parent.insertBefore(mark, tn);
-      parent.insertBefore(after, tn);
-      parent.removeChild(tn);
-      if (!firstMark) firstMark = mark;
+
+    if (hadBionic) this.applyBionicReading(this.articleEl);
+
+    if (this.searchMatches.length > 0) {
+      this.focusSearchMatch(0);
+    } else {
+      this.updateSearchControls();
     }
-    if (firstMark) firstMark.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
   applyArticlePrefs() {
@@ -4787,16 +5059,18 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(pdir.join("manifest.json")).unwrap())
                 .unwrap();
         assert_eq!(manifest["id"].as_str(), Some(PLUGIN_ID));
-        assert_eq!(manifest["version"].as_str(), Some("1.6.0"));
+        assert_eq!(manifest["version"].as_str(), Some("1.7.0"));
 
         let styles_css = std::fs::read_to_string(pdir.join("styles.css")).unwrap();
-        assert!(styles_css.starts_with("/* secretar-reader-v7 */"));
+        assert!(styles_css.starts_with("/* secretar-reader-v8 */"));
         assert!(styles_css.contains("user-select: text !important"));
         assert!(styles_css.contains("is-mobile-dock"));
         assert!(styles_css.contains("sr-rsvp-overlay"));
+        assert!(styles_css.contains("sr-search-bar"));
+        assert!(styles_css.contains("is-current"));
 
         let main_js = std::fs::read_to_string(pdir.join("main.js")).unwrap();
-        assert!(main_js.starts_with("/* secretar-reader-v7 */"));
+        assert!(main_js.starts_with("/* secretar-reader-v8 */"));
         assert!(main_js.starts_with(PLUGIN_VERSION_MARKER));
         assert!(main_js.contains("parseMobi"));
         assert!(main_js.contains("parseRtf"));
@@ -4810,6 +5084,8 @@ mod tests {
         assert!(main_js.contains("loadCustomVaultFonts"));
         assert!(main_js.contains("is-mobile-dock"));
         assert!(main_js.contains("Platform"));
+        assert!(main_js.contains("stepSearch"));
+        assert!(main_js.contains("searchWholeWord"));
         assert!(!main_js.contains("gutendex.com"));
         assert!(!main_js.contains("openlibrary.org"));
         assert!(!main_js.contains("searchOpdsSource"));
