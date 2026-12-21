@@ -74,7 +74,7 @@ fn build_system_prompt_ru(shelves: &[ShelfInfo], existing_cards: &[CardIndexEntr
 5. ПОИСК СТАТЬИ: если пользователь просит НАЙТИ статью, разбор или исследование по теме (например, «найди культурологическую статью по заводному апельсину»), укажи короткий поисковый запрос (2–5 ключевых слов) в "search_query" (например, "Заводной апельсин культурология"), оставь "source_url": null и "user_notes": null (НЕ пиши «статья найдена» — программа сама найдёт реальную статью и составит подробный конспект!).
 6. НЕ ВЫДУМЫВАЙ факты (год, режиссёр, автор, сюжет), если не уверен — оставляй "year": null, "author_or_creator": null (проверенные данные и постер подтянутся автоматически из Wikipedia).
 7. НЕ рисуй Markdown-таблицы в "body_markdown" или "user_notes" — пиши чистым текстом или коротким списком.
-8. Для личных мыслей и дневника ("is_diary": true): бережно убери слова-паразиты, сформулируй абзацы и краткие тезисы, не добавляя выдуманных фактов.
+8. Для личных мыслей и дневника ("is_diary": true) — включая короткие ежедневные записки вроде «сегодня я ничего не делал» или «сходил в зал, устал»: ставь полку "Дневник", "item_type": "diary", "status": "записано", короткий понятный заголовок, а саму мысль бережно сохраняй в "user_notes" (убирая слова-паразиты, не выдумывая фактов).
 9. "tags" — массив из 1–5 коротких тегов в нижнем регистре без '#' и без пробелов.
 
 Формат ответа (строго JSON):
@@ -166,7 +166,7 @@ Rules:
 5. ARTICLE SEARCH: if the user asks to FIND an article, essay, or paper about a topic (e.g. "find a cultural analysis article about A Clockwork Orange"), put a concise 2-5 word ENGLISH keyword query in "search_query" (e.g. "A Clockwork Orange culture analysis"), leave "source_url": null and "user_notes": null (do NOT claim the article was found — the app searches OpenAlex/DOAJ/Wikipedia automatically and writes a digest!).
 6. NEVER fabricate facts (year, director, author, plot) if unsure — leave "year": null and "author_or_creator": null (verified info and covers come from Wikipedia/OpenLibrary automatically).
 7. Do NOT emit Markdown tables in "body_markdown" or "user_notes" — write clean prose or short bullet lists.
-8. For personal thoughts/diary ("is_diary": true): gently clean filler words, structure paragraphs and key bullets without inventing facts.
+8. For personal thoughts/diary ("is_diary": true) — including brief daily notes like "today I did nothing" or "went to the gym, feeling tired": set shelf to "Дневник", "item_type": "diary", "status": "recorded", write a concise title, and keep the user's full thought in "user_notes" without inventing facts.
 9. "tags" — array of 1-5 short lowercase English tags without '#' or spaces.
 
 Output format (strict JSON):

@@ -3,20 +3,20 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const PLUGIN_ID: &str = "secretar-reader";
-pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v5 */";
+pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v6 */";
 
 const PLUGIN_MANIFEST_JSON: &str = r#"{
   "id": "secretar-reader",
   "name": "Secretar Reader",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "minAppVersion": "1.9.0",
-  "description": "Editorial Liquid Glass reader with highlights-to-article sync, universal formats, open-access catalogs (Wikisource RU/EN, Internet Archive, Gutenberg, OpenLibrary, arXiv), and custom Book/Video library APIs (OPDS, Jellyfin/Emby, Plex, Custom JSON).",
+  "description": "100% local Liquid Glass reader with text-selection quotes («Мои отметки»), universal formats (EPUB, FB2, MOBI, CBZ, DOCX, ODT, RTF, HTML, TXT/CSV/JSON), and built-in Calendar timeline.",
   "author": "Secretar",
   "isDesktopOnly": false
 }
 "#;
 
-const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v5 */
+const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v6 */
 .sr-root {
   display: flex;
   flex-direction: column;
@@ -35,8 +35,7 @@ const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v5 */
 .sr-root button.sr-nav-card,
 .sr-root button.sr-sel-btn,
 .sr-root button.sr-note-action,
-.secretar-import-modal button.sr-seg-btn,
-.secretar-import-modal button.sr-lib-dl {
+.secretar-import-modal button.sr-seg-btn {
   background: transparent;
   border: none;
   box-shadow: none !important;
@@ -547,6 +546,8 @@ body.theme-light .sr-sel-note-input {
   overflow-y: auto;
   padding: 40px 44px 88px;
   background: transparent;
+  user-select: text !important;
+  -webkit-user-select: text !important;
 }
 
 .sr-article {
@@ -558,6 +559,16 @@ body.theme-light .sr-sel-note-input {
   color: var(--text-normal);
   word-wrap: break-word;
   letter-spacing: 0.002em;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  cursor: text;
+}
+
+.sr-article *,
+.sr-marks-footnote,
+.sr-marks-footnote * {
+  user-select: text !important;
+  -webkit-user-select: text !important;
 }
 
 .sr-article.is-sans {
@@ -857,32 +868,94 @@ body.theme-light .sr-pre {
 }
 
 /* =========================================================
-   Three-Tab Import & Custom Library API Modal + Settings
+   «Мои отметки» Footnote Section Inside Reader Canvas
+   ========================================================= */
+.sr-marks-footnote {
+  margin: 42px auto 0;
+  padding: 20px 22px;
+  border-radius: 16px;
+  background: var(--sg-glass-card, rgba(18, 25, 44, 0.50));
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  font-family: var(--font-interface);
+}
+
+.sr-marks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+}
+
+.sr-marks-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-normal);
+}
+
+.sr-marks-title svg {
+  width: 16px;
+  height: 16px;
+  color: var(--interactive-accent);
+}
+
+.sr-marks-item {
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  border-left: 3px solid var(--interactive-accent, #58a6ff);
+}
+
+.sr-marks-item:last-child {
+  margin-bottom: 0;
+}
+
+.sr-marks-quote {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.sr-marks-comment {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--sg-glass-border, var(--background-modifier-border));
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.sr-marks-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.74rem;
+  color: var(--text-faint);
+}
+
+/* =========================================================
+   Local File Import Modal
    ========================================================= */
 .secretar-import-modal {
   padding: 4px 2px;
 }
 
-.sr-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 4px;
-}
-
-.sr-modal-head h2 {
-  margin: 0;
-  font-size: 1.22rem;
-}
-
 .secretar-import-modal h2 {
   margin-top: 0;
   font-size: 1.25rem;
-}
-
-.sr-modal-tabs {
-  margin: 10px 0 14px;
 }
 
 .secretar-import-dropzone {
@@ -932,225 +1005,371 @@ body.theme-light .sr-pre {
   border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
 }
 
-.sr-lib-search-row {
-  display: flex;
-  gap: 8px;
-  margin: 8px 0 10px;
-}
-
-.sr-lib-input {
-  flex: 1 1 auto;
-  padding: 7px 12px;
-  border-radius: 10px;
-  font-size: 0.88rem;
-  color: var(--text-normal);
-  background: rgba(0, 0, 0, 0.18);
-  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
-}
-
-.sr-lib-results {
-  max-height: 320px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.sr-lib-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
-}
-
-.sr-lib-info {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.sr-lib-title {
-  font-size: 0.88rem;
-  font-weight: 620;
-  color: var(--text-normal);
-  line-height: 1.3;
-}
-
-.sr-lib-sub {
-  font-size: 0.77rem;
-  color: var(--text-muted);
-  margin-top: 2px;
-}
-
-.sr-lib-dl {
-  flex-shrink: 0;
-  padding: 6px 11px !important;
-  border-radius: 9px !important;
+.secretar-import-hint {
   font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-normal) !important;
-  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.18) !important;
-  border: 1px solid rgba(var(--sg-accent-rgb, 88, 166, 255), 0.40) !important;
-  white-space: nowrap;
-}
-
-.sr-lib-dl:hover {
-  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.28) !important;
-}
-
-.sr-lib-dl.is-ghost {
-  background: rgba(255, 255, 255, 0.06) !important;
-  border-color: var(--sg-glass-border, var(--background-modifier-border)) !important;
-  color: var(--text-muted) !important;
-}
-
-.sr-lib-dl.is-ghost:hover {
-  background: rgba(255, 255, 255, 0.12) !important;
-  color: var(--text-normal) !important;
-}
-
-.sr-lib-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.sr-lib-hint {
-  font-size: 0.76rem;
   color: var(--text-faint);
-  line-height: 1.38;
-}
-
-.sr-cfg-card {
-  margin: 10px 0;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
-}
-
-body.theme-light .sr-cfg-card {
-  background: rgba(15, 23, 42, 0.03);
-}
-
-.sr-cfg-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 10px;
-  margin-top: 8px;
-}
-
-.sr-cfg-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.sr-cfg-field.is-full {
-  grid-column: 1 / -1;
-}
-
-.sr-cfg-label {
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.sr-cfg-input,
-.sr-cfg-select {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 6px 10px;
-  border-radius: 9px;
-  font-size: 0.84rem;
-  color: var(--text-normal);
-  background: rgba(0, 0, 0, 0.18);
-  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
-}
-
-body.theme-light .sr-cfg-input,
-body.theme-light .sr-cfg-select {
-  background: rgba(255, 255, 255, 0.88);
-}
-
-.sr-cfg-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.sr-cfg-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.82rem;
-  color: var(--text-normal);
-  cursor: pointer;
-}
-
-.sr-cfg-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sr-cfg-btn {
-  padding: 5px 10px;
-  border-radius: 8px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  color: var(--text-normal);
-  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.16);
-  border: 1px solid rgba(var(--sg-accent-rgb, 88, 166, 255), 0.36);
-}
-
-.sr-cfg-btn.is-danger {
-  color: #f87171;
-  background: rgba(248, 113, 113, 0.12);
-  border-color: rgba(248, 113, 113, 0.32);
-}
-
-.sr-cfg-code {
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-family: var(--font-monospace);
-  font-size: 0.76rem;
-  line-height: 1.45;
-  overflow-x: auto;
-  color: var(--text-muted);
-  background: rgba(0, 0, 0, 0.22);
-  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
-}
-
-body.theme-light .sr-cfg-code {
-  background: rgba(255, 255, 255, 0.72);
-}
-
-.sr-empty-api {
-  padding: 18px 14px;
-  border-radius: 12px;
-  text-align: center;
-  border: 1px dashed var(--sg-glass-border, var(--background-modifier-border));
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
+  line-height: 1.4;
 }
 
 .secretar-import-status {
   font-size: 0.84rem;
   color: var(--text-muted);
   margin-top: 10px;
+}
+
+/* =========================================================
+   Interactive Liquid Glass Calendar View
+   ========================================================= */
+.sr-cal-root {
+  height: 100%;
+  overflow-y: auto;
+  padding: 20px 24px 36px !important;
+  box-sizing: border-box;
+  font-family: var(--font-interface);
+  color: var(--text-normal);
+}
+
+.sr-cal-root button {
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.sr-cal-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.sr-cal-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sr-cal-title {
+  font-size: 1.32rem;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+  min-width: 170px;
+  text-align: center;
+  color: var(--text-normal);
+}
+
+.sr-cal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text-normal);
+  background: var(--sg-glass-card, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.sr-cal-btn:hover {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.18);
+  border-color: var(--sg-glass-border-hover, var(--interactive-accent));
+}
+
+.sr-cal-btn.is-primary {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.22);
+  border-color: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.48);
+}
+
+.sr-cal-btn.is-icon {
+  width: 32px;
+  padding: 0;
+  font-size: 1.05rem;
+}
+
+.sr-cal-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sr-cal-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.79rem;
+  font-weight: 560;
+  color: var(--text-muted);
+  background: var(--sg-glass-card, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.sr-cal-pill:hover {
+  color: var(--text-normal);
+  border-color: var(--sg-glass-border-hover, var(--interactive-accent));
+}
+
+.sr-cal-pill.is-active {
+  color: var(--text-normal);
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.22);
+  border-color: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.48);
+}
+
+.sr-cal-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.sr-cal-main,
+.sr-cal-side {
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--sg-glass-card, rgba(18, 25, 44, 0.54));
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  box-shadow: var(--sg-card-shadow, 0 12px 30px rgba(0, 0, 0, 0.32));
+}
+
+.sr-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sr-cal-dow {
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 680;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  padding: 4px 0 8px;
+}
+
+.sr-cal-day {
+  position: relative;
+  min-height: 76px;
+  padding: 8px;
+  border-radius: 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+body.theme-light .sr-cal-day {
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.sr-cal-day:hover {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.11);
+  border-color: var(--sg-glass-border, var(--background-modifier-border));
+  transform: translateY(-1px);
+}
+
+.sr-cal-day.is-other {
+  opacity: 0.38;
+}
+
+.sr-cal-day.is-today {
+  border-color: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.65);
+  box-shadow: inset 0 0 0 1px rgba(var(--sg-accent-rgb, 88, 166, 255), 0.25);
+}
+
+.sr-cal-day.is-selected {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.20) !important;
+  border-color: var(--interactive-accent, #58a6ff) !important;
+}
+
+.sr-cal-day-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sr-cal-num {
+  font-size: 0.86rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+}
+
+.sr-cal-count {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.20);
+  color: var(--text-normal);
+}
+
+.sr-cal-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.sr-cal-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.sr-cal-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+}
+
+.sr-cal-side-title {
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--text-normal);
+}
+
+.sr-cal-side-sub {
+  font-size: 0.78rem;
+  color: var(--text-faint);
+  margin-top: 2px;
+}
+
+.sr-cal-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.16);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+}
+
+body.theme-light .sr-cal-composer {
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.sr-cal-composer input,
+.sr-cal-composer textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 0.84rem;
+  color: var(--text-normal);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  outline: none;
+}
+
+.sr-cal-composer textarea {
+  min-height: 74px;
+  resize: vertical;
+}
+
+.sr-cal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 560px;
+  overflow-y: auto;
+}
+
+.sr-cal-entry {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.sr-cal-entry:hover {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.12);
+  border-color: var(--sg-glass-border-hover, var(--interactive-accent));
+  transform: translateX(2px);
+}
+
+.sr-cal-entry-time {
+  flex-shrink: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--interactive-accent, #58a6ff);
+  min-width: 44px;
+  padding-top: 2px;
+}
+
+.sr-cal-entry-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sr-cal-entry-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sr-cal-entry-title {
+  font-size: 0.88rem;
+  font-weight: 650;
+  color: var(--text-normal);
+  line-height: 1.3;
+}
+
+.sr-cal-entry-shelf {
+  font-size: 0.69rem;
+  font-weight: 620;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-muted);
+}
+
+.sr-cal-entry-rating {
+  font-size: 0.71rem;
+  font-weight: 680;
+  color: #fcd34d;
+}
+
+.sr-cal-entry-snip {
+  margin-top: 4px;
+  font-size: 0.79rem;
+  line-height: 1.38;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sr-cal-empty {
+  padding: 28px 14px;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 900px) {
+  .sr-cal-wrap {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 780px) {
@@ -1174,13 +1393,51 @@ body.theme-light .sr-cfg-code {
 }
 "#;
 
-const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v5 */
+const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v6 */
 "use strict";
 
-const { Plugin, PluginSettingTab, Setting, FileView, Modal, Notice, setIcon, requestUrl } = require("obsidian");
+const { Plugin, FileView, ItemView, Modal, Notice, setIcon } = require("obsidian");
 
 const PLUGIN_ID = "secretar-reader";
 const VIEW_TYPE = "secretar-reader-view";
+const VIEW_TYPE_CALENDAR = "secretar-calendar-view";
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function formatLocalDate(d) {
+  const dt = d instanceof Date ? d : new Date(d);
+  return dt.getFullYear() + "-" + pad2(dt.getMonth() + 1) + "-" + pad2(dt.getDate());
+}
+
+function formatLocalTime(d) {
+  const dt = d instanceof Date ? d : new Date(d);
+  return pad2(dt.getHours()) + ":" + pad2(dt.getMinutes());
+}
+
+function formatLocalDateTime(d) {
+  const dt = d instanceof Date ? d : new Date(d);
+  return formatLocalDate(dt) + "T" + formatLocalTime(dt) + ":" + pad2(dt.getSeconds());
+}
+
+const RU_MONTHS = [
+  "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+  "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
+];
+const RU_MONTHS_GEN = [
+  "января", "февраля", "марта", "апреля", "мая", "июня",
+  "июля", "августа", "сентября", "октября", "ноября", "декабря"
+];
+
+function formatDisplayDateRu(dateStr) {
+  const parts = String(dateStr || "").split("-");
+  if (parts.length !== 3) return dateStr;
+  const y = Number(parts[0]);
+  const m = Number(parts[1]) - 1;
+  const day = Number(parts[2]);
+  return day + " " + (RU_MONTHS_GEN[m] || parts[1]) + " " + y;
+}
 const SUPPORTED_EXTS = [
   "epub", "fb2", "mobi", "azw", "prc", "cbz",
   "docx", "odt", "rtf", "html", "htm", "zip",
@@ -1989,12 +2246,13 @@ function findLinkedCardFile(app, bookFile) {
 }
 
 function buildHighlightCallout(hl) {
-  const dateStr = (hl.createdAt || new Date().toISOString()).slice(0, 10);
-  const headLabel = (hl.chapterLabel ? (hl.chapterLabel + " · ") : "") + dateStr;
+  const dt = hl.createdAt ? new Date(hl.createdAt) : new Date();
+  const stamp = formatLocalDate(dt) + ", " + formatLocalTime(dt);
+  const headLabel = (hl.chapterLabel ? (hl.chapterLabel + " · ") : "") + stamp;
   const quoteLines = String(hl.quote || "").trim().split(/\r?\n/).map((l) => "> " + l).join("\n");
   let block = "> [!note] " + headLabel + "\n" + quoteLines;
   if (hl.note && hl.note.trim()) {
-    const noteLines = hl.note.trim().split(/\r?\n/).map((l, idx) => idx === 0 ? "> **Заметка:** " + l : "> " + l).join("\n");
+    const noteLines = hl.note.trim().split(/\r?\n/).map((l, idx) => idx === 0 ? "> **Комментарий:** " + l : "> " + l).join("\n");
     block += "\n>\n" + noteLines;
   }
   return block;
@@ -2002,14 +2260,18 @@ function buildHighlightCallout(hl) {
 
 function appendHighlightSection(markdown, calloutBlock) {
   const isEn = markdown.includes("> [!info] Card") && !markdown.includes("> [!info] Карточка");
-  const heading = isEn ? "## Highlights & Notes" : "## Цитаты и заметки";
+  const heading = isEn ? "## My Highlights" : "## Мои отметки";
   const norm = markdown.replace(/\r\n/g, "\n");
 
-  const existingHeading = norm.includes("## Цитаты и заметки")
-    ? "## Цитаты и заметки"
-    : norm.includes("## Highlights & Notes")
-      ? "## Highlights & Notes"
-      : null;
+  const existingHeading = norm.includes("## Мои отметки")
+    ? "## Мои отметки"
+    : norm.includes("## Цитаты и заметки")
+      ? "## Цитаты и заметки"
+      : norm.includes("## My Highlights")
+        ? "## My Highlights"
+        : norm.includes("## Highlights & Notes")
+          ? "## Highlights & Notes"
+          : null;
 
   if (existingHeading) {
     const pos = norm.indexOf(existingHeading);
@@ -2063,6 +2325,9 @@ class SecretarReaderView extends FileView {
     this.pendingSelectionText = "";
     this.keyHandler = null;
     this.outsideClickHandler = null;
+    this.mouseUpHandler = null;
+    this.selectionChangeHandler = null;
+    this.selTimer = null;
   }
 
   getViewType() {
@@ -2190,9 +2455,30 @@ class SecretarReaderView extends FileView {
       }
     };
     document.addEventListener("mousedown", this.outsideClickHandler);
+
+    this.mouseUpHandler = (ev) => {
+      if (this.selBarEl && this.selBarEl.contains(ev.target)) return;
+      setTimeout(() => this.handleSelectionChange(), 15);
+    };
+    document.addEventListener("mouseup", this.mouseUpHandler);
+
+    this.selectionChangeHandler = () => {
+      if (this.selTimer) clearTimeout(this.selTimer);
+      this.selTimer = setTimeout(() => {
+        if (this.selBarEl && !this.selBarEl.hasClass("is-hidden")) {
+          if (this.selBarEl.querySelector("textarea")) return;
+        }
+        this.handleSelectionChange();
+      }, 120);
+    };
+    document.addEventListener("selectionchange", this.selectionChangeHandler);
   }
 
   cleanupListeners() {
+    if (this.selTimer) {
+      clearTimeout(this.selTimer);
+      this.selTimer = null;
+    }
     if (this.keyHandler) {
       document.removeEventListener("keydown", this.keyHandler);
       this.keyHandler = null;
@@ -2200,6 +2486,14 @@ class SecretarReaderView extends FileView {
     if (this.outsideClickHandler) {
       document.removeEventListener("mousedown", this.outsideClickHandler);
       this.outsideClickHandler = null;
+    }
+    if (this.mouseUpHandler) {
+      document.removeEventListener("mouseup", this.mouseUpHandler);
+      this.mouseUpHandler = null;
+    }
+    if (this.selectionChangeHandler) {
+      document.removeEventListener("selectionchange", this.selectionChangeHandler);
+      this.selectionChangeHandler = null;
     }
   }
 
@@ -2291,7 +2585,7 @@ class SecretarReaderView extends FileView {
 
     const tabSeg = tocHead.createDiv({ cls: "sr-seg" });
     this.tabTocBtn = tabSeg.createEl("button", { cls: "sr-seg-btn is-active", text: "Оглавление" });
-    this.tabNotesBtn = tabSeg.createEl("button", { cls: "sr-seg-btn", text: "Заметки" });
+    this.tabNotesBtn = tabSeg.createEl("button", { cls: "sr-seg-btn", text: "Мои отметки" });
     this.tabTocBtn.addEventListener("click", () => this.switchDrawerTab("toc"));
     this.tabNotesBtn.addEventListener("click", () => this.switchDrawerTab("notes"));
 
@@ -2325,10 +2619,6 @@ class SecretarReaderView extends FileView {
       }, 450);
     });
 
-    // Show floating Highlight / Note toolbar when selecting text inside the book.
-    this.stageEl.addEventListener("mouseup", () => {
-      setTimeout(() => this.handleSelectionChange(), 10);
-    });
   }
 
   switchDrawerTab(tab) {
@@ -2344,18 +2634,18 @@ class SecretarReaderView extends FileView {
   renderNotesSidebar() {
     if (!this.notesListEl || !this.file) return;
     const highlights = this.plugin.getHighlights(this.file.path);
-    this.tabNotesBtn.setText(highlights.length > 0 ? ("Заметки (" + highlights.length + ")") : "Заметки");
+    this.tabNotesBtn.setText(highlights.length > 0 ? ("Мои отметки (" + highlights.length + ")") : "Мои отметки");
     this.notesListEl.empty();
 
     const openCardBtn = this.notesListEl.createEl("button", { cls: "sr-open-article-btn" });
     setIcon(openCardBtn.createSpan(), "file-text");
-    openCardBtn.createSpan({ text: "Открыть статью" });
+    openCardBtn.createSpan({ text: "Открыть карточку" });
     openCardBtn.addEventListener("click", () => this.openLinkedCard());
 
     if (highlights.length === 0) {
-      const hint = this.notesListEl.createDiv({ cls: "sr-lib-hint" });
+      const hint = this.notesListEl.createDiv({ cls: "secretar-import-hint" });
       hint.style.padding = "14px 4px";
-      hint.setText("Выдели любой фрагмент текста в книге, чтобы сохранить цитату или памятку — она сразу появится в основной статье произведения.");
+      hint.setText("Выдели любой фрагмент текста в книге и нажми «Цитата» или «Комментарий» — он сразу появится в разделе «Мои отметки» внизу книги и в её карточке.");
       return;
     }
 
@@ -2389,6 +2679,7 @@ class SecretarReaderView extends FileView {
     const text = sel.toString().replace(/\s+/g, " ").trim();
     if (text.length < 3) return;
     if (!this.articleEl.contains(sel.anchorNode) && !this.articleEl.contains(sel.focusNode)) return;
+    if (this.footnoteEl && (this.footnoteEl.contains(sel.anchorNode) || this.footnoteEl.contains(sel.focusNode))) return;
 
     const range = sel.getRangeAt(0);
     const rect = range.getBoundingClientRect();
@@ -2411,19 +2702,21 @@ class SecretarReaderView extends FileView {
     this.selBarEl.removeClass("is-hidden");
     const actions = this.selBarEl.createDiv({ cls: "sr-sel-actions" });
 
-    const hlBtn = actions.createEl("button", { cls: "sr-sel-btn" });
-    setIcon(hlBtn.createSpan(), "highlighter");
-    hlBtn.createSpan({ text: "Выделить" });
-    hlBtn.addEventListener("click", async () => {
+    const quoteBtn = actions.createEl("button", { cls: "sr-sel-btn is-primary" });
+    setIcon(quoteBtn.createSpan(), "quote");
+    quoteBtn.createSpan({ text: "Цитата" });
+    quoteBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
+    quoteBtn.addEventListener("click", async () => {
       const q = this.pendingSelectionText;
       this.hideSelectionBar();
       window.getSelection()?.removeAllRanges();
       await this.saveHighlight(q, "");
     });
 
-    const noteBtn = actions.createEl("button", { cls: "sr-sel-btn is-primary" });
+    const noteBtn = actions.createEl("button", { cls: "sr-sel-btn" });
     setIcon(noteBtn.createSpan(), "message-square-plus");
-    noteBtn.createSpan({ text: "Заметка" });
+    noteBtn.createSpan({ text: "Комментарий" });
+    noteBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
     noteBtn.addEventListener("click", () => {
       this.expandNoteInput(relX, relY, width);
     });
@@ -2435,10 +2728,10 @@ class SecretarReaderView extends FileView {
     this.selBarEl.empty();
     const ta = this.selBarEl.createEl("textarea", {
       cls: "sr-sel-note-input",
-      placeholder: "Памятка или мысль к этой цитате…",
+      placeholder: "Комментарий к цитате…",
     });
     const actions = this.selBarEl.createDiv({ cls: "sr-sel-actions" });
-    const saveBtn = actions.createEl("button", { cls: "sr-sel-btn is-primary", text: "Сохранить в статью" });
+    const saveBtn = actions.createEl("button", { cls: "sr-sel-btn is-primary", text: "Сохранить в «Мои отметки»" });
     const cancelBtn = actions.createEl("button", { cls: "sr-sel-btn", text: "Отмена" });
 
     const commit = async () => {
@@ -2449,7 +2742,9 @@ class SecretarReaderView extends FileView {
       await this.saveHighlight(q, n);
     };
 
+    saveBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
     saveBtn.addEventListener("click", commit);
+    cancelBtn.addEventListener("mousedown", (ev) => ev.preventDefault());
     cancelBtn.addEventListener("click", () => this.hideSelectionBar());
     ta.addEventListener("keydown", (ev) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
@@ -2499,6 +2794,7 @@ class SecretarReaderView extends FileView {
     };
     this.plugin.addHighlight(this.file.path, hl);
     this.renderNotesSidebar();
+    this.renderMarksFootnote();
     this.applySavedHighlights();
     await this.syncHighlightToCard(hl);
   }
@@ -2507,6 +2803,7 @@ class SecretarReaderView extends FileView {
     if (!this.file) return;
     this.plugin.removeHighlight(this.file.path, hl.id);
     this.renderNotesSidebar();
+    this.renderMarksFootnote();
     // Clear mark visually and re-apply remaining highlights.
     if (this.articleEl) {
       this.articleEl.querySelectorAll('mark.sr-hl-saved[data-hl-id="' + CSS.escape(hl.id) + '"]').forEach((m) => {
@@ -2534,20 +2831,23 @@ class SecretarReaderView extends FileView {
       let path = "Книги/" + stem + ".md";
       let n = 2;
       while (await adapter.exists(path)) { path = "Книги/" + stem + " (" + n + ").md"; n++; }
-      const today = new Date().toISOString().slice(0, 10);
+      const now = new Date();
+      const today = formatLocalDate(now);
+      const timeStr = formatLocalTime(now);
+      const dtStr = formatLocalDateTime(now);
       const md =
         '---\nid: "' + Math.random().toString(16).slice(2, 10) + '"\n' +
         'title: "' + title.replace(/"/g, '\\"') + '"\n' +
         'shelf: "Книги"\ntype: "book"\nstatus: "хочу прочитать"\n' +
-        "created: " + today + '\nsource_url: ""\ncover: ""\n' +
+        "created: " + today + '\ncreated_time: "' + timeStr + '"\ncreated_at: ' + dtStr + '\nsource_url: ""\ncover: ""\n' +
         'file: "' + this.file.path + '"\ntags: []\naliases: []\n---\n\n' +
-        "# " + title + "\n\n> [!info] Карточка\n> - **Полка:** Книги\n> - **Файл:** [[" + this.file.path + "]]\n\n";
+        "# " + title + "\n\n> [!info] Карточка\n> - **Полка:** Книги\n> - **Дата:** " + formatDisplayDateRu(today) + ", " + timeStr + "\n> - **Файл:** [[" + this.file.path + "]]\n\n";
       card = await this.app.vault.create(path, md);
     }
     const existing = await this.app.vault.read(card);
     const updated = appendHighlightSection(existing, buildHighlightCallout(hl));
     await this.app.vault.modify(card, updated);
-    new Notice("Цитата добавлена в «" + card.basename + "»");
+    new Notice("Сохранено в «Мои отметки» (" + card.basename + ")");
   }
 
   async openLinkedCard() {
@@ -2900,6 +3200,7 @@ class SecretarReaderView extends FileView {
     }
 
     this.applySavedHighlights();
+    this.renderMarksFootnote();
 
     if (total > 1) {
       const nav = this.articleEl.createDiv({ cls: "sr-footer-nav" });
@@ -2938,838 +3239,76 @@ class SecretarReaderView extends FileView {
       this.highlightSearch(this.searchInput.value);
     }
   }
-}
 
-/* -------------------- Custom Book & Video Library API Connectors -------------------- */
+  renderMarksFootnote() {
+    if (!this.articleEl || !this.file) return;
+    const prev = this.articleEl.querySelector(".sr-marks-footnote");
+    if (prev) prev.remove();
+    this.footnoteEl = null;
 
-function normalizeBaseUrl(raw) {
-  return String(raw || "").trim().replace(/\/+$/, "");
-}
+    const highlights = this.plugin.getHighlights(this.file.path);
+    if (!highlights || highlights.length === 0) return;
 
-function buildAuthHeaders(source) {
-  const headers = {};
-  if (!source) return headers;
-  const user = String(source.username || "").trim();
-  const pass = String(source.password || "");
-  if (user) {
-    try {
-      const encoded = btoa(unescape(encodeURIComponent(user + ":" + pass)));
-      headers["Authorization"] = "Basic " + encoded;
-    } catch (_) {
-      headers["Authorization"] = "Basic " + btoa(user + ":" + pass);
-    }
-  }
-  const token = String(source.token || "").trim();
-  if (token) {
-    const colon = token.indexOf(":");
-    if (colon > 0 && /^[A-Za-z0-9-]+$/.test(token.slice(0, colon).trim())) {
-      headers[token.slice(0, colon).trim()] = token.slice(colon + 1).trim();
-    } else if (!headers["Authorization"]) {
-      headers["Authorization"] = /^bearer\s+/i.test(token) ? token : ("Bearer " + token);
-    }
-  }
-  return headers;
-}
+    const box = this.articleEl.createDiv({ cls: "sr-marks-footnote" });
+    this.footnoteEl = box;
+    const head = box.createDiv({ cls: "sr-marks-head" });
+    const title = head.createDiv({ cls: "sr-marks-title" });
+    setIcon(title.createSpan(), "quote");
+    title.createSpan({ text: "Мои отметки (" + highlights.length + ")" });
 
-function buildSearchUrl(templateUrl, query, defaultQueryParam) {
-  const raw = String(templateUrl || "").trim();
-  if (!raw) return "";
-  const encoded = encodeURIComponent(String(query || "").trim());
-  if (raw.includes("{query}")) return raw.replace(/\{query\}/g, encoded);
-  if (raw.includes("{searchTerms}")) return raw.replace(/\{searchTerms\}/g, encoded);
-  if (!defaultQueryParam || !encoded) return raw;
-  return raw + (raw.includes("?") ? "&" : "?") + encodeURIComponent(defaultQueryParam) + "=" + encoded;
-}
+    const openBtn = head.createEl("button", { cls: "sr-sel-btn is-primary", text: "Открыть карточку книги" });
+    openBtn.addEventListener("click", () => this.openLinkedCard());
 
-function resolveHttpUrl(baseUrl, href) {
-  const raw = String(href || "").trim();
-  if (!raw) return "";
-  if (/^https?:\/\//i.test(raw)) return raw;
-  try {
-    return new URL(raw, baseUrl).toString();
-  } catch (_) {
-    return raw;
-  }
-}
-
-function guessExtFromMimeOrUrl(mime, url) {
-  const m = String(mime || "").toLowerCase();
-  if (m.includes("epub")) return "epub";
-  if (m.includes("fb2") || m.includes("fictionbook")) return "fb2";
-  if (m.includes("pdf")) return "pdf";
-  if (m.includes("mobi") || m.includes("x-mobipocket")) return "mobi";
-  if (m.includes("cbz") || m.includes("comicbook+zip")) return "cbz";
-  if (m.includes("text/plain")) return "txt";
-  const u = String(url || "").split("?")[0].split("#")[0].toLowerCase();
-  for (const ext of ["epub", "fb2.zip", "fb2", "pdf", "mobi", "azw", "cbz", "docx", "odt", "rtf", "txt"]) {
-    if (u.endsWith("." + ext)) return ext;
-  }
-  return "epub";
-}
-
-function pickBestOpdsFormatRank(ext) {
-  const ranks = { epub: 1, fb2: 2, "fb2.zip": 2, pdf: 3, mobi: 4, azw: 4, cbz: 5, txt: 6 };
-  return ranks[ext] || 99;
-}
-
-function parseOpds2Json(data, feedUrl, sourceName, authHeaders) {
-  const pubs = Array.isArray(data && data.publications) ? data.publications : [];
-  const items = [];
-  for (const pub of pubs.slice(0, 12)) {
-    const meta = pub.metadata || {};
-    const links = Array.isArray(pub.links) ? pub.links : [];
-    const images = Array.isArray(pub.images) ? pub.images : [];
-    let best = null;
-    for (const l of links) {
-      const rel = String(l.rel || "").toLowerCase();
-      if (!l.href) continue;
-      if (rel && !rel.includes("acquisition") && rel !== "enclosure" && rel !== "alternate") continue;
-      const ext = guessExtFromMimeOrUrl(l.type, l.href);
-      const rank = pickBestOpdsFormatRank(ext);
-      if (!best || rank < best.rank) best = { url: resolveHttpUrl(feedUrl, l.href), ext, rank };
-    }
-    if (!best) continue;
-    const rawAuthors = Array.isArray(meta.author) ? meta.author : (meta.author ? [meta.author] : []);
-    const author = rawAuthors
-      .map((a) => (typeof a === "string" ? a : (a && a.name ? a.name : "")))
-      .filter(Boolean)
-      .slice(0, 2)
-      .join(", ");
-    const coverHref = images[0] && images[0].href ? resolveHttpUrl(feedUrl, images[0].href) : null;
-    items.push({
-      title: meta.title || "Untitled",
-      author,
-      meta: (sourceName || "OPDS 2.0") + " · " + best.ext.toUpperCase(),
-      dlUrl: best.url,
-      ext: best.ext,
-      coverUrl: coverHref,
-      authHeaders,
-    });
-  }
-  return items;
-}
-
-async function searchOpdsSource(source, query) {
-  const rawUrl = String(source.url || "").trim();
-  if (!rawUrl) return [];
-  const authHeaders = buildAuthHeaders(source);
-  const srcName = source.name || "OPDS";
-
-  let searchUrl = buildSearchUrl(rawUrl, query, "");
-  let usedTemplate = rawUrl.includes("{query}") || rawUrl.includes("{searchTerms}");
-
-  // Fetch initial URL (for OpenSearch auto-discovery or direct feed / OPDS 2.0 JSON).
-  let res = await requestUrl({ url: searchUrl, headers: authHeaders });
-  const ctype = String((res.headers && (res.headers["content-type"] || res.headers["Content-Type"])) || "").toLowerCase();
-  const text = String(res.text || "");
-
-  if (ctype.includes("json") || text.trimStart().startsWith("{")) {
-    let data = res.json || JSON.parse(text);
-    if (!usedTemplate && data && Array.isArray(data.links)) {
-      const sLink = data.links.find((l) => l && l.rel === "search" && l.href);
-      if (sLink && sLink.href) {
-        const nextUrl = buildSearchUrl(resolveHttpUrl(searchUrl, sLink.href), query, "q");
-        if (nextUrl && nextUrl !== searchUrl) {
-          searchUrl = nextUrl;
-          usedTemplate = true;
-          res = await requestUrl({ url: searchUrl, headers: authHeaders });
-          data = res.json || JSON.parse(String(res.text || "{}"));
+    for (const hl of highlights) {
+      const item = box.createDiv({ cls: "sr-marks-item" });
+      const quoteEl = item.createDiv({ cls: "sr-marks-quote", text: "«" + hl.quote + "»" });
+      quoteEl.addEventListener("click", async () => {
+        if ((hl.chapterIdx || 0) !== this.chapterIdx) {
+          await this.goChapter(hl.chapterIdx || 0);
         }
-      }
-    }
-    return parseOpds2Json(data, searchUrl, srcName, authHeaders);
-  }
-
-  // OPDS 1.2 Atom XML with optional OpenSearch auto-discovery.
-  let xml = parseXml(text);
-  if (!usedTemplate) {
-    const searchLink = Array.from(xml.querySelectorAll("link")).find((el) => {
-      const rel = (el.getAttribute("rel") || "").toLowerCase();
-      return rel === "search" && el.getAttribute("href");
-    });
-    if (searchLink) {
-      const sType = (searchLink.getAttribute("type") || "").toLowerCase();
-      const sHref = resolveHttpUrl(searchUrl, searchLink.getAttribute("href"));
-      if (sType.includes("opensearchdescription")) {
-        try {
-          const osRes = await requestUrl({ url: sHref, headers: authHeaders });
-          const osXml = parseXml(String(osRes.text || ""));
-          const urlEl = Array.from(osXml.querySelectorAll("Url")).find((u) => {
-            const t = (u.getAttribute("type") || "").toLowerCase();
-            return t.includes("atom") || t.includes("opds") || !t;
-          });
-          const tpl = urlEl && urlEl.getAttribute("template");
-          if (tpl) {
-            searchUrl = buildSearchUrl(resolveHttpUrl(sHref, tpl), query, "q");
-            usedTemplate = true;
-            res = await requestUrl({ url: searchUrl, headers: authHeaders });
-            xml = parseXml(String(res.text || ""));
-          }
-        } catch (_) {}
-      } else if (sHref.includes("{searchTerms}") || sHref.includes("{query}")) {
-        searchUrl = buildSearchUrl(sHref, query, "q");
-        usedTemplate = true;
-        res = await requestUrl({ url: searchUrl, headers: authHeaders });
-        xml = parseXml(String(res.text || ""));
-      }
-    }
-  }
-
-  const entries = Array.from(xml.querySelectorAll("entry"));
-  const qLower = String(query || "").trim().toLowerCase();
-  const items = [];
-  for (const entry of entries) {
-    const title = normalizeChapterLabel(entry.querySelector("title")?.textContent || "Untitled");
-    const authors = Array.from(entry.querySelectorAll("author > name"))
-      .map((el) => normalizeChapterLabel(el.textContent || ""))
-      .filter(Boolean)
-      .slice(0, 2)
-      .join(", ");
-    if (!usedTemplate && qLower) {
-      const hay = (title + " " + authors).toLowerCase();
-      if (!hay.includes(qLower)) continue;
-    }
-
-    let best = null;
-    let coverUrl = null;
-    Array.from(entry.querySelectorAll("link")).forEach((l) => {
-      const rel = (l.getAttribute("rel") || "").toLowerCase();
-      const type = (l.getAttribute("type") || "").toLowerCase();
-      const href = l.getAttribute("href") || "";
-      if (!href) return;
-      const abs = resolveHttpUrl(searchUrl, href);
-      if (rel.includes("image") && !rel.includes("thumbnail") && !coverUrl) {
-        coverUrl = abs;
-      } else if (rel.includes("thumbnail") && !coverUrl) {
-        coverUrl = abs;
-      }
-      if (rel.includes("acquisition") || rel === "enclosure") {
-        const ext = guessExtFromMimeOrUrl(type, abs);
-        const rank = pickBestOpdsFormatRank(ext);
-        if (!best || rank < best.rank) best = { url: abs, ext, rank };
-      }
-    });
-    if (!best) continue;
-    items.push({
-      title,
-      author: authors,
-      meta: srcName + " · " + best.ext.toUpperCase(),
-      dlUrl: best.url,
-      ext: best.ext,
-      coverUrl,
-      authHeaders,
-    });
-    if (items.length >= 12) break;
-  }
-  return items;
-}
-
-async function searchJsonBookSource(source, query) {
-  const url = buildSearchUrl(source.url, query, "q");
-  if (!url) return [];
-  const authHeaders = buildAuthHeaders(source);
-  const res = await requestUrl({ url, headers: Object.assign({ Accept: "application/json" }, authHeaders) });
-  const data = res.json || JSON.parse(String(res.text || "{}"));
-  const list = Array.isArray(data)
-    ? data
-    : (data.items || data.results || data.books || data.data || []);
-  const srcName = source.name || "JSON API";
-  const items = [];
-  for (const row of list.slice(0, 12)) {
-    if (!row || typeof row !== "object") continue;
-    const rawDl = row.download_url || row.file_url || row.epub_url || row.url || row.link || "";
-    if (!rawDl) continue;
-    const dlUrl = resolveHttpUrl(url, rawDl);
-    const ext = row.format
-      ? String(row.format).replace(/^\./, "").toLowerCase()
-      : guessExtFromMimeOrUrl(row.mime_type || row.content_type, dlUrl);
-    const rawAuthors = row.authors || row.author || row.creator || "";
-    const author = Array.isArray(rawAuthors) ? rawAuthors.slice(0, 2).join(", ") : String(rawAuthors);
-    const rawCover = row.cover_url || row.cover || row.image || row.thumbnail || "";
-    const year = row.year ? (" · " + row.year) : "";
-    items.push({
-      title: String(row.title || row.name || "Untitled"),
-      author,
-      meta: srcName + year + " · " + ext.toUpperCase(),
-      dlUrl,
-      ext,
-      coverUrl: rawCover ? resolveHttpUrl(url, rawCover) : null,
-      authHeaders,
-    });
-  }
-  return items;
-}
-
-async function searchJellyfinSource(source, query) {
-  const base = normalizeBaseUrl(source.url);
-  if (!base) return [];
-  const rawToken = String(source.token || "").trim();
-  const headers = buildAuthHeaders(source);
-  if (rawToken && !rawToken.includes(":")) {
-    headers["X-Emby-Token"] = rawToken;
-    delete headers["Authorization"];
-  }
-  headers["Accept"] = "application/json";
-  const url = base + "/Items?SearchTerm=" + encodeURIComponent(String(query || "").trim())
-    + "&Recursive=true&IncludeItemTypes=Movie,Series,Video,Episode&Limit=12&Fields=Overview,ProductionYear,Genres";
-  const res = await requestUrl({ url, headers });
-  const data = res.json || JSON.parse(String(res.text || "{}"));
-  const rows = Array.isArray(data && data.Items) ? data.Items : [];
-  const srcName = source.name || "Jellyfin";
-  return rows.map((it) => {
-    const id = it.Id || "";
-    const isSeries = it.Type === "Series";
-    const coverUrl = id ? (base + "/Items/" + encodeURIComponent(id) + "/Images/Primary?maxWidth=600") : null;
-    const watchUrl = id ? (base + "/web/index.html#!/details?id=" + encodeURIComponent(id)) : base;
-    const tokenQ = rawToken && !rawToken.includes(":") ? ("&api_key=" + encodeURIComponent(rawToken)) : "";
-    const streamUrl = id && !isSeries ? (base + "/Videos/" + encodeURIComponent(id) + "/stream?static=true" + tokenQ) : watchUrl;
-    const genres = Array.isArray(it.Genres) ? it.Genres.slice(0, 3) : [];
-    return {
-      title: String(it.Name || "Untitled"),
-      creator: "",
-      year: it.ProductionYear || null,
-      summary: String(it.Overview || ""),
-      tags: genres,
-      meta: srcName + (it.ProductionYear ? " · " + it.ProductionYear : "") + (it.Type ? " · " + it.Type : ""),
-      coverUrl,
-      watchUrl,
-      streamUrl,
-      shelf: "Фильмы",
-      authHeaders: headers,
-    };
-  });
-}
-
-async function searchPlexSource(source, query) {
-  const base = normalizeBaseUrl(source.url);
-  if (!base) return [];
-  const rawToken = String(source.token || "").trim();
-  const headers = buildAuthHeaders(source);
-  if (rawToken && !rawToken.includes(":")) {
-    headers["X-Plex-Token"] = rawToken;
-    delete headers["Authorization"];
-  }
-  headers["Accept"] = "application/json";
-  const url = base + "/search?query=" + encodeURIComponent(String(query || "").trim());
-  const res = await requestUrl({ url, headers });
-  const data = res.json || JSON.parse(String(res.text || "{}"));
-  const metaList = (data && data.MediaContainer && Array.isArray(data.MediaContainer.Metadata))
-    ? data.MediaContainer.Metadata
-    : [];
-  const srcName = source.name || "Plex";
-  const tokenQ = rawToken && !rawToken.includes(":") ? ("?X-Plex-Token=" + encodeURIComponent(rawToken)) : "";
-  return metaList.slice(0, 12).map((it) => {
-    const thumb = it.thumb ? (resolveHttpUrl(base, it.thumb) + tokenQ) : null;
-    const director = Array.isArray(it.Director) && it.Director[0] ? String(it.Director[0].tag || "") : "";
-    const genres = Array.isArray(it.Genre) ? it.Genre.map((g) => g && g.tag).filter(Boolean).slice(0, 3) : [];
-    const watchUrl = it.key ? resolveHttpUrl(base, it.key) : base;
-    return {
-      title: String(it.title || "Untitled"),
-      creator: director,
-      year: it.year || null,
-      summary: String(it.summary || ""),
-      tags: genres,
-      meta: srcName + (it.year ? " · " + it.year : "") + (it.type ? " · " + it.type : ""),
-      coverUrl: thumb,
-      watchUrl,
-      streamUrl: watchUrl,
-      shelf: "Фильмы",
-      authHeaders: headers,
-    };
-  });
-}
-
-async function searchJsonVideoSource(source, query) {
-  const url = buildSearchUrl(source.url, query, "q");
-  if (!url) return [];
-  const authHeaders = buildAuthHeaders(source);
-  const res = await requestUrl({ url, headers: Object.assign({ Accept: "application/json" }, authHeaders) });
-  const data = res.json || JSON.parse(String(res.text || "{}"));
-  const list = Array.isArray(data)
-    ? data
-    : (data.items || data.results || data.movies || data.videos || data.data || []);
-  const srcName = source.name || "Video API";
-  const items = [];
-  for (const row of list.slice(0, 12)) {
-    if (!row || typeof row !== "object") continue;
-    const title = String(row.title || row.name || "");
-    if (!title) continue;
-    const rawCover = row.cover_url || row.poster || row.poster_url || row.thumbnail || row.image || "";
-    const rawWatch = row.watch_url || row.url || row.link || row.page_url || "";
-    const rawStream = row.stream_url || rawWatch;
-    const year = row.year || null;
-    const creator = String(row.director || row.author || row.channel || row.creator || "");
-    const summary = String(row.summary || row.description || row.overview || "");
-    const tags = Array.isArray(row.genres || row.tags) ? (row.genres || row.tags).map(String).slice(0, 4) : [];
-    const shelf = row.shelf === "Видео" ? "Видео" : "Фильмы";
-    items.push({
-      title,
-      creator,
-      year,
-      summary,
-      tags,
-      meta: srcName + (year ? " · " + year : "") + (creator ? " · " + creator : ""),
-      coverUrl: rawCover ? resolveHttpUrl(url, rawCover) : null,
-      watchUrl: rawWatch ? resolveHttpUrl(url, rawWatch) : "",
-      streamUrl: rawStream ? resolveHttpUrl(url, rawStream) : "",
-      shelf,
-      authHeaders,
-    });
-  }
-  return items;
-}
-
-function hasCyrillicText(s) {
-  return /[\u0400-\u04FF\u0500-\u052F]/.test(String(s || ""));
-}
-
-function encodePathSegments(path) {
-  return String(path || "").split("/").map(encodeURIComponent).join("/");
-}
-
-async function searchWikisourceCatalog(query, limit = 3) {
-  const langCode = hasCyrillicText(query) ? "ru" : "en";
-  const url = "https://" + langCode + ".wikisource.org/w/api.php?action=query&list=search&srsearch="
-    + encodeURIComponent(query) + "&srnamespace=0&srlimit=6&format=json";
-  const res = await requestUrl({ url });
-  const data = res.json || JSON.parse(String(res.text || "{}"));
-  const hits = (data && data.query && Array.isArray(data.query.search)) ? data.query.search : [];
-  const items = [];
-  for (const h of hits) {
-    const title = String(h.title || "").trim();
-    if (!title || title.includes("/") || (h.size && h.size < 400)) continue;
-    const page = title.replace(/ /g, "_");
-    items.push({
-      title,
-      author: "",
-      meta: "Wikisource " + langCode.toUpperCase() + " · EPUB",
-      dlUrl: "https://ws-export.wmcloud.org/?format=epub&lang=" + langCode + "&page=" + encodeURIComponent(page),
-      ext: "epub",
-      coverUrl: null,
-    });
-    if (items.length >= limit) break;
-  }
-  return items;
-}
-
-async function searchArchiveOrgCatalog(query, limit = 3) {
-  const searchUrl = "https://archive.org/advancedsearch.php?q=mediatype:texts+AND+NOT+access-restricted-item:true+AND+format:EPUB+AND+("
-    + encodeURIComponent(query) + ")&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&rows=5&output=json";
-  const res = await requestUrl({ url: searchUrl });
-  const data = res.json || JSON.parse(String(res.text || "{}"));
-  const docs = (data && data.response && Array.isArray(data.response.docs)) ? data.response.docs : [];
-  const items = [];
-  for (const d of docs) {
-    if (items.length >= limit) break;
-    const id = String(d.identifier || "").trim();
-    if (!id) continue;
-    try {
-      const mRes = await requestUrl({ url: "https://archive.org/metadata/" + encodeURIComponent(id) + "/files" });
-      const mData = mRes.json || JSON.parse(String(mRes.text || "{}"));
-      const files = Array.isArray(mData && mData.result) ? mData.result : [];
-      let epub = null;
-      let pdf = null;
-      for (const f of files) {
-        const name = String((f && f.name) || "");
-        const lower = name.toLowerCase();
-        if (lower.endsWith(".epub") && !epub) epub = name;
-        else if (lower.endsWith(".pdf") && !lower.endsWith("_text.pdf") && !pdf) pdf = name;
-      }
-      if (!pdf) {
-        const anyPdf = files.find((f) => String((f && f.name) || "").toLowerCase().endsWith(".pdf"));
-        if (anyPdf) pdf = anyPdf.name;
-      }
-      const primary = epub || pdf;
-      if (!primary) continue;
-      const ext = epub ? "epub" : "pdf";
-      const dlUrl = "https://archive.org/download/" + encodeURIComponent(id) + "/" + encodePathSegments(primary);
-      const fallbackPdf = epub && pdf
-        ? ("https://archive.org/download/" + encodeURIComponent(id) + "/" + encodePathSegments(pdf))
-        : null;
-      const title = Array.isArray(d.title) ? String(d.title[0] || id) : String(d.title || id);
-      const author = Array.isArray(d.creator) ? d.creator.slice(0, 2).join(", ") : String(d.creator || "");
-      items.push({
-        title,
-        author,
-        meta: "Archive.org" + (d.year ? " · " + d.year : "") + " · " + ext.toUpperCase(),
-        dlUrl,
-        fallbackPdf,
-        ext,
-        coverUrl: "https://archive.org/services/img/" + encodeURIComponent(id),
-      });
-    } catch (_) {}
-  }
-  return items;
-}
-
-async function searchArxivCatalog(query, limit = 3) {
-  const url = "https://export.arxiv.org/api/query?search_query=all:"
-    + encodeURIComponent(query) + "&start=0&max_results=" + Math.max(1, Math.min(5, limit));
-  const res = await requestUrl({ url });
-  const xml = parseXml(String(res.text || ""));
-  const entries = Array.from(xml.querySelectorAll("entry"));
-  const items = [];
-  for (const entry of entries) {
-    if (items.length >= limit) break;
-    const title = normalizeChapterLabel(entry.querySelector("title")?.textContent || "");
-    if (!title) continue;
-    const authors = Array.from(entry.querySelectorAll("author > name"))
-      .map((el) => normalizeChapterLabel(el.textContent || ""))
-      .filter(Boolean)
-      .slice(0, 2)
-      .join(", ");
-    const published = (entry.querySelector("published")?.textContent || "").trim().slice(0, 4);
-    let pdfUrl = "";
-    Array.from(entry.querySelectorAll("link")).forEach((l) => {
-      const mime = (l.getAttribute("type") || "").toLowerCase();
-      const lTitle = (l.getAttribute("title") || "").toLowerCase();
-      if (!pdfUrl && (mime.includes("application/pdf") || lTitle === "pdf")) {
-        pdfUrl = l.getAttribute("href") || "";
-      }
-    });
-    if (!pdfUrl) continue;
-    if (pdfUrl.startsWith("http://")) pdfUrl = "https://" + pdfUrl.slice(7);
-    if (!pdfUrl.toLowerCase().endsWith(".pdf")) pdfUrl += ".pdf";
-    items.push({
-      title,
-      author: authors,
-      meta: "arXiv" + (published ? " · " + published : "") + " · PDF",
-      dlUrl: pdfUrl,
-      ext: "pdf",
-      coverUrl: null,
-    });
-  }
-  return items;
-}
-
-async function testLibrarySource(source, kind) {
-  const rawUrl = String(source.url || "").trim();
-  if (!rawUrl) throw new Error("Укажи URL источника.");
-  let pingUrl = rawUrl;
-  const headers = buildAuthHeaders(source);
-  const rawToken = String(source.token || "").trim();
-
-  if (kind === "video" && source.type === "jellyfin") {
-    if (rawToken && !rawToken.includes(":")) {
-      headers["X-Emby-Token"] = rawToken;
-      delete headers["Authorization"];
-    }
-    headers["Accept"] = "application/json";
-    pingUrl = normalizeBaseUrl(rawUrl) + "/System/Info/Public";
-  } else if (kind === "video" && source.type === "plex") {
-    if (rawToken && !rawToken.includes(":")) {
-      headers["X-Plex-Token"] = rawToken;
-      delete headers["Authorization"];
-    }
-    headers["Accept"] = "application/json";
-    pingUrl = normalizeBaseUrl(rawUrl) + "/identity";
-  } else {
-    pingUrl = buildSearchUrl(rawUrl, "test", source.type === "json" ? "q" : "");
-  }
-
-  const res = await requestUrl({ url: pingUrl, headers, throw: false });
-  if (res.status < 200 || res.status >= 400) {
-    throw new Error("HTTP " + res.status + " при обращении к " + pingUrl);
-  }
-  return res.status;
-}
-
-/* -------------------- Settings Tab (Custom Book & Video APIs) -------------------- */
-
-class SecretarReaderSettingTab extends PluginSettingTab {
-  constructor(app, plugin) {
-    super(app, plugin);
-    this.plugin = plugin;
-  }
-
-  display() {
-    const { containerEl } = this;
-    containerEl.empty();
-    containerEl.createEl("h2", { text: "Secretar Reader — Библиотеки и API" });
-    containerEl.createDiv({
-      cls: "sr-lib-hint",
-      text: "Все адреса, ключи и токены хранятся строго локально в .obsidian/plugins/secretar-reader/data.json (не попадают в Git и не отправляются никуда, кроме указанных тобой серверов).",
-    });
-
-    new Setting(containerEl)
-      .setName("Викитека / Wikisource (RU & EN EPUB)")
-      .setDesc("Классика и исторические тексты на русском и английском с официальным экспортом в EPUB.")
-      .addToggle((t) =>
-        t.setValue(this.plugin.data.enableWikisource !== false).onChange(async (v) => {
-          this.plugin.data.enableWikisource = v;
-          await this.plugin.saveSettings();
-        })
-      );
-
-    new Setting(containerEl)
-      .setName("Internet Archive (открытые EPUB/PDF)")
-      .setDesc("Прямой поиск по открытым оцифрованным книгам и точному списку файлов Archive.org.")
-      .addToggle((t) =>
-        t.setValue(this.plugin.data.enableArchiveOrg !== false).onChange(async (v) => {
-          this.plugin.data.enableArchiveOrg = v;
-          await this.plugin.saveSettings();
-        })
-      );
-
-    new Setting(containerEl)
-      .setName("Project Gutenberg (Gutendex)")
-      .setDesc("Встроенный поиск и скачивание классики из общественного достояния.")
-      .addToggle((t) =>
-        t.setValue(this.plugin.data.enableGutenberg !== false).onChange(async (v) => {
-          this.plugin.data.enableGutenberg = v;
-          await this.plugin.saveSettings();
-        })
-      );
-
-    new Setting(containerEl)
-      .setName("OpenLibrary / Internet Archive")
-      .setDesc("Встроенный поиск открытых изданий (public domain).")
-      .addToggle((t) =>
-        t.setValue(this.plugin.data.enableOpenLibrary !== false).onChange(async (v) => {
-          this.plugin.data.enableOpenLibrary = v;
-          await this.plugin.saveSettings();
-        })
-      );
-
-    new Setting(containerEl)
-      .setName("arXiv (научные PDF)")
-      .setDesc("Бесплатные научные статьи и учебные материалы по математике, физике, CS и ИИ.")
-      .addToggle((t) =>
-        t.setValue(this.plugin.data.enableArxiv !== false).onChange(async (v) => {
-          this.plugin.data.enableArxiv = v;
-          await this.plugin.saveSettings();
-        })
-      );
-
-    this.renderSourceSection(containerEl, {
-      heading: "Мои книжные библиотеки (API)",
-      desc: "Подключи свой Calibre / Kavita / Komga / OPDS-сервер или собственный JSON API с книгами.",
-      addLabel: "+ Добавить книжную библиотеку",
-      key: "bookSources",
-      kind: "book",
-      types: [
-        { value: "opds", label: "OPDS 1.2 / 2.0" },
-        { value: "json", label: "Custom JSON API" },
-      ],
-      defaultType: "opds",
-      urlPlaceholder: "https://books.example.com/opds или https://api.example.com/search?q={query}",
-    });
-
-    this.renderSourceSection(containerEl, {
-      heading: "Мои видеобиблиотеки (API)",
-      desc: "Подключи Jellyfin / Emby, Plex или собственный JSON API для поиска фильмов и сохранения постеров на полку.",
-      addLabel: "+ Добавить видеобиблиотеку",
-      key: "videoSources",
-      kind: "video",
-      types: [
-        { value: "jellyfin", label: "Jellyfin / Emby" },
-        { value: "plex", label: "Plex" },
-        { value: "json", label: "Custom JSON API" },
-      ],
-      defaultType: "jellyfin",
-      urlPlaceholder: "http://192.168.1.10:8096 или https://video.example.com/api/search?q={query}",
-    });
-
-    containerEl.createEl("h3", { text: "Формат ответа для Custom JSON API" });
-    containerEl.createDiv({
-      cls: "sr-lib-hint",
-      text: "Эндпоинт должен возвращать JSON-массив или объект с полем items / results / books / movies / videos / data. В URL можно использовать плейсхолдер {query}.",
-    });
-    containerEl.createEl("pre", {
-      cls: "sr-cfg-code",
-      text:
-        '// Книги (GET .../search?q={query})\n'
-        + '{ "items": [{ "title": "Book", "author": "Author", "format": "epub", "download_url": "https://.../book.epub", "cover_url": "https://.../cover.jpg" }] }\n\n'
-        + '// Видео (GET .../search?q={query})\n'
-        + '{ "items": [{ "title": "Movie", "director": "Name", "year": 1997, "summary": "...", "cover_url": "https://.../poster.jpg", "watch_url": "https://.../watch/1", "shelf": "Фильмы" }] }',
-    });
-  }
-
-  renderSourceSection(containerEl, cfg) {
-    new Setting(containerEl).setName(cfg.heading).setDesc(cfg.desc).setHeading();
-    if (!Array.isArray(this.plugin.data[cfg.key])) this.plugin.data[cfg.key] = [];
-    const list = this.plugin.data[cfg.key];
-
-    list.forEach((src, idx) => {
-      const card = containerEl.createDiv({ cls: "sr-cfg-card" });
-      const head = card.createDiv({ cls: "sr-cfg-head" });
-      const toggleLabel = head.createEl("label", { cls: "sr-cfg-toggle" });
-      const enabledChk = toggleLabel.createEl("input", { type: "checkbox" });
-      enabledChk.checked = src.enabled !== false;
-      toggleLabel.createSpan({ text: src.name || (cfg.kind === "book" ? "Книжный источник" : "Видеоисточник") });
-      enabledChk.addEventListener("change", () => {
-        src.enabled = enabledChk.checked;
-        this.plugin.saveSettings();
+        requestAnimationFrame(() => {
+          const mark = this.articleEl?.querySelector('mark.sr-hl-saved[data-hl-id="' + CSS.escape(hl.id) + '"]');
+          if (mark) mark.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
       });
 
-      const actions = head.createDiv({ cls: "sr-cfg-actions" });
-      const testBtn = actions.createEl("button", { cls: "sr-cfg-btn", text: "Проверить" });
-      testBtn.addEventListener("click", async () => {
-        testBtn.disabled = true;
-        testBtn.setText("Проверка…");
-        try {
-          const status = await testLibrarySource(src, cfg.kind);
-          new Notice("OK (" + status + "): " + (src.name || src.url));
-        } catch (err) {
-          new Notice("Ошибка: " + String(err && err.message ? err.message : err), 6000);
-        } finally {
-          testBtn.disabled = false;
-          testBtn.setText("Проверить");
-        }
-      });
+      if (hl.note && hl.note.trim()) {
+        item.createDiv({ cls: "sr-marks-comment", text: "Комментарий: " + hl.note });
+      }
 
-      const delBtn = actions.createEl("button", { cls: "sr-cfg-btn is-danger", text: "Удалить" });
+      const meta = item.createDiv({ cls: "sr-marks-meta" });
+      const dt = hl.createdAt ? new Date(hl.createdAt) : new Date();
+      const stamp = formatLocalDate(dt) + ", " + formatLocalTime(dt);
+      meta.createSpan({ text: (hl.chapterLabel ? hl.chapterLabel.slice(0, 32) + " · " : "") + stamp });
+      const delBtn = meta.createEl("button", { cls: "sr-note-action", text: "Удалить" });
       delBtn.addEventListener("click", async () => {
-        list.splice(idx, 1);
-        await this.plugin.saveSettings();
-        this.display();
+        await this.deleteHighlight(hl);
       });
-
-      const grid = card.createDiv({ cls: "sr-cfg-grid" });
-
-      const addInput = (label, value, placeholder, onChange, full = false, type = "text") => {
-        const f = grid.createDiv({ cls: "sr-cfg-field" + (full ? " is-full" : "") });
-        f.createDiv({ cls: "sr-cfg-label", text: label });
-        const inp = f.createEl("input", { cls: "sr-cfg-input", type, placeholder });
-        inp.value = value || "";
-        inp.addEventListener("change", () => {
-          onChange(inp.value.trim());
-          this.plugin.saveSettings();
-        });
-        return inp;
-      };
-
-      addInput("Название", src.name, "Моя библиотека", (v) => { src.name = v; });
-
-      const typeField = grid.createDiv({ cls: "sr-cfg-field" });
-      typeField.createDiv({ cls: "sr-cfg-label", text: "Протокол" });
-      const sel = typeField.createEl("select", { cls: "sr-cfg-select" });
-      cfg.types.forEach((t) => {
-        const opt = sel.createEl("option", { text: t.label, value: t.value });
-        if ((src.type || cfg.defaultType) === t.value) opt.selected = true;
-      });
-      sel.addEventListener("change", () => {
-        src.type = sel.value;
-        this.plugin.saveSettings();
-      });
-
-      addInput("URL / шаблон поиска", src.url, cfg.urlPlaceholder, (v) => { src.url = v; }, true);
-      addInput(
-        "API Key / Token (или Header-Name: value)",
-        src.token,
-        "Опционально",
-        (v) => { src.token = v; },
-        true,
-        "password"
-      );
-
-      if (cfg.kind === "book") {
-        addInput("Логин (Basic Auth)", src.username, "Опционально", (v) => { src.username = v; });
-        addInput("Пароль (Basic Auth)", src.password, "Опционально", (v) => { src.password = v; }, false, "password");
-      }
-    });
-
-    const addSetting = new Setting(containerEl).addButton((btn) =>
-      btn.setButtonText(cfg.addLabel).setCta().onClick(async () => {
-        list.push({
-          id: "src-" + Math.random().toString(16).slice(2, 10),
-          name: "",
-          type: cfg.defaultType,
-          url: "",
-          token: "",
-          username: "",
-          password: "",
-          enabled: true,
-        });
-        await this.plugin.saveSettings();
-        this.display();
-      })
-    );
-    if (cfg.kind === "book") {
-      addSetting.addButton((btn) =>
-        btn.setButtonText("+ Calibre-Web / Kavita / Komga (OPDS)").onClick(async () => {
-          list.push({
-            id: "src-" + Math.random().toString(16).slice(2, 10),
-            name: "Calibre / Kavita (OPDS)",
-            type: "opds",
-            url: "http://127.0.0.1:8083/opds",
-            token: "",
-            username: "",
-            password: "",
-            enabled: true,
-          });
-          await this.plugin.saveSettings();
-          this.display();
-        })
-      );
     }
   }
 }
 
-/* -------------------- Three-Tab Import & Custom Library Modal -------------------- */
+/* -------------------- Local File Import Modal -------------------- */
 
 class SecretarImportModal extends Modal {
-  constructor(app, plugin, initialTab = "local") {
+  constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
     this.selectedShelf = "Книги";
     this.openAfter = true;
-    this.activeTab = initialTab || "local";
-  }
-
-  openApiSettings() {
-    this.close();
-    if (this.app.setting && typeof this.app.setting.open === "function") {
-      this.app.setting.open();
-      this.app.setting.openTabById(PLUGIN_ID);
-    } else {
-      new Notice("Открой Настройки → Secretar Reader для подключения API.");
-    }
   }
 
   onOpen() {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("secretar-import-modal");
+    contentEl.createEl("h2", { text: "Закинуть книгу или файл" });
+    contentEl.createDiv({
+      cls: "secretar-import-hint",
+      text: "Полностью локальный импорт: файл сохраняется в vault/files/, а карточка создаётся с датой и временем на выбранной полке.",
+    });
 
-    const head = contentEl.createDiv({ cls: "sr-modal-head" });
-    head.createEl("h2", { text: "Библиотека и импорт" });
-    const cfgBtn = head.createEl("button", { cls: "sr-lib-dl is-ghost", text: "Настроить API" });
-    cfgBtn.addEventListener("click", () => this.openApiSettings());
-
-    const tabs = contentEl.createDiv({ cls: "sr-seg sr-modal-tabs" });
-    this.tabLocal = tabs.createEl("button", { cls: "sr-seg-btn", text: "С диска" });
-    this.tabBooks = tabs.createEl("button", { cls: "sr-seg-btn", text: "Книги (API)" });
-    this.tabVideo = tabs.createEl("button", { cls: "sr-seg-btn", text: "Видео (API)" });
-
-    this.bodyEl = contentEl.createDiv();
-    this.statusEl = contentEl.createDiv({ cls: "secretar-import-status" });
-
-    this.tabLocal.addEventListener("click", () => this.renderTab("local"));
-    this.tabBooks.addEventListener("click", () => this.renderTab("books"));
-    this.tabVideo.addEventListener("click", () => this.renderTab("video"));
-    this.renderTab(this.activeTab);
-  }
-
-  renderTab(tab) {
-    this.activeTab = tab;
-    this.tabLocal.toggleClass("is-active", tab === "local");
-    this.tabBooks.toggleClass("is-active", tab === "books");
-    this.tabVideo.toggleClass("is-active", tab === "video");
-    this.bodyEl.empty();
-    this.statusEl.setText("");
-
-    if (tab === "local") {
-      this.renderLocalTab();
-    } else if (tab === "video") {
-      this.renderVideoApiTab();
-    } else {
-      this.renderLibraryTab();
-    }
-  }
-
-  renderLocalTab() {
-    const shelfRow = this.bodyEl.createDiv({ cls: "secretar-import-row" });
+    const shelfRow = contentEl.createDiv({ cls: "secretar-import-row" });
     shelfRow.createSpan({ text: "Полка для карточки" });
     const select = shelfRow.createEl("select");
     ["Книги", "Статьи", "Дневник"].forEach((name) => {
@@ -3778,21 +3317,21 @@ class SecretarImportModal extends Modal {
     });
     select.addEventListener("change", () => (this.selectedShelf = select.value));
 
-    const openRow = this.bodyEl.createDiv({ cls: "secretar-import-row" });
-    const lbl = openRow.createEl("label", { text: "Открыть сразу после добавления" });
+    const openRow = contentEl.createDiv({ cls: "secretar-import-row" });
+    const lbl = openRow.createEl("label", { text: "Открыть сразу в читалке" });
     const chk = openRow.createEl("input", { type: "checkbox" });
     chk.checked = this.openAfter;
     chk.addEventListener("change", () => (this.openAfter = chk.checked));
     lbl.addEventListener("click", () => { chk.checked = !chk.checked; this.openAfter = chk.checked; });
 
-    const input = this.bodyEl.createEl("input", { type: "file" });
+    const input = contentEl.createEl("input", { type: "file" });
     input.style.display = "none";
     input.accept = ".epub,.fb2,.fb2.zip,.zip,.mobi,.azw,.prc,.cbz,.pdf,.docx,.odt,.rtf,.html,.htm,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.toml,.log,.srt,.vtt,.tex";
     input.addEventListener("change", async () => {
       if (input.files && input.files[0]) await this.importFile(input.files[0]);
     });
 
-    const drop = this.bodyEl.createDiv({ cls: "secretar-import-dropzone" });
+    const drop = contentEl.createDiv({ cls: "secretar-import-dropzone" });
     setIcon(drop.createDiv(), "upload-cloud");
     drop.createEl("div", { text: "Перетащи файл сюда или нажми для выбора" });
     drop.createEl("small", { text: "EPUB, FB2, MOBI/AZW, CBZ, PDF, DOCX, ODT, RTF, HTML, TXT, CSV, JSON…" });
@@ -3805,348 +3344,8 @@ class SecretarImportModal extends Modal {
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (file) await this.importFile(file);
     });
-  }
 
-  renderLibraryTab() {
-    const customBooks = (this.plugin.data.bookSources || []).filter((s) => s && s.enabled !== false && s.url);
-    const activeNames = [];
-    customBooks.forEach((s) => activeNames.push(s.name || (s.type === "json" ? "JSON API" : "OPDS")));
-    if (this.plugin.data.enableWikisource !== false) activeNames.push("Wikisource");
-    if (this.plugin.data.enableArchiveOrg !== false) activeNames.push("Archive.org");
-    if (this.plugin.data.enableGutenberg !== false) activeNames.push("Gutenberg");
-    if (this.plugin.data.enableOpenLibrary !== false) activeNames.push("OpenLibrary");
-    if (this.plugin.data.enableArxiv !== false) activeNames.push("arXiv");
-
-    this.bodyEl.createDiv({
-      cls: "sr-lib-hint",
-      text: activeNames.length
-        ? ("Источники: " + activeNames.join(", ") + ". Свои OPDS/JSON серверы можно добавить через «Настроить API».")
-        : "Все источники книг выключены. Включи их или добавь свой сервер в «Настроить API».",
-    });
-
-    const row = this.bodyEl.createDiv({ cls: "sr-lib-search-row" });
-    const queryInput = row.createEl("input", {
-      cls: "sr-lib-input",
-      type: "search",
-      placeholder: "Название, автор или тема (например: Мёртвые души, Gogol, transformer)…",
-    });
-    const searchBtn = row.createEl("button", { cls: "sr-lib-dl", text: "Найти" });
-    const resultsEl = this.bodyEl.createDiv({ cls: "sr-lib-results" });
-
-    const doSearch = async () => {
-      const q = queryInput.value.trim();
-      if (!q) return;
-      resultsEl.empty();
-      this.statusEl.setText("Ищу книги в подключённых библиотеках…");
-      const items = [];
-      const seen = new Set();
-      const pushUnique = (list) => {
-        for (const it of list) {
-          if (!it || !it.dlUrl) continue;
-          const key = it.dlUrl.toLowerCase();
-          if (seen.has(key)) continue;
-          seen.add(key);
-          items.push(it);
-        }
-      };
-
-      // 1. User-configured OPDS / Custom JSON book sources
-      for (const src of customBooks) {
-        try {
-          const found = src.type === "json"
-            ? await searchJsonBookSource(src, q)
-            : await searchOpdsSource(src, q);
-          pushUnique(found);
-        } catch (err) {
-          new Notice("Ошибка " + (src.name || "API") + ": " + String(err && err.message ? err.message : err), 4500);
-        }
-      }
-
-      const builtinTasks = [];
-      if (this.plugin.data.enableWikisource !== false) {
-        builtinTasks.push(async () => pushUnique(await searchWikisourceCatalog(q, 3)));
-      }
-      if (this.plugin.data.enableArchiveOrg !== false) {
-        builtinTasks.push(async () => pushUnique(await searchArchiveOrgCatalog(q, 3)));
-      }
-      if (this.plugin.data.enableGutenberg !== false) {
-        builtinTasks.push(async () => {
-          const res = await requestUrl({ url: "https://gutendex.com/books/?search=" + encodeURIComponent(q) });
-          const data = res.json || JSON.parse(res.text);
-          const found = [];
-          for (const b of (data.results || []).slice(0, 4)) {
-            const fmts = b.formats || {};
-            const dlUrl = fmts["application/epub+zip"] || fmts["text/plain; charset=utf-8"] || fmts["text/plain"];
-            const ext = fmts["application/epub+zip"] ? "epub" : "txt";
-            if (!dlUrl) continue;
-            const authors = (b.authors || []).map((a) => a.name).slice(0, 2).join(", ");
-            const langs = (b.languages || []).join(", ").toUpperCase();
-            found.push({
-              title: b.title || "Untitled",
-              author: authors,
-              meta: "Gutenberg" + (langs ? " · " + langs : "") + " · " + ext.toUpperCase(),
-              dlUrl,
-              ext,
-              coverUrl: fmts["image/jpeg"] || null,
-            });
-          }
-          pushUnique(found);
-        });
-      }
-      if (this.plugin.data.enableOpenLibrary !== false) {
-        builtinTasks.push(async () => {
-          const url = "https://openlibrary.org/search.json?q=" + encodeURIComponent(q)
-            + "&limit=6&fields=title,author_name,first_publish_year,ia,ebook_access,cover_i";
-          const res = await requestUrl({ url });
-          const data = res.json || JSON.parse(res.text);
-          const found = [];
-          for (const d of (data.docs || [])) {
-            if (d.ebook_access !== "public" || !Array.isArray(d.ia) || d.ia.length === 0) continue;
-            const ia = d.ia[0];
-            const authors = Array.isArray(d.author_name) ? d.author_name.slice(0, 2).join(", ") : "";
-            found.push({
-              title: d.title || "Untitled",
-              author: authors,
-              meta: "OpenLibrary" + (d.first_publish_year ? " · " + d.first_publish_year : "") + " · EPUB",
-              dlUrl: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".epub",
-              fallbackPdf: "https://archive.org/download/" + encodeURIComponent(ia) + "/" + encodeURIComponent(ia) + ".pdf",
-              ext: "epub",
-              coverUrl: d.cover_i ? ("https://covers.openlibrary.org/b/id/" + d.cover_i + "-L.jpg") : null,
-            });
-            if (found.length >= 4) break;
-          }
-          pushUnique(found);
-        });
-      }
-      if (this.plugin.data.enableArxiv !== false) {
-        builtinTasks.push(async () => pushUnique(await searchArxivCatalog(q, 3)));
-      }
-
-      for (const task of builtinTasks) {
-        try { await task(); } catch (_) {}
-      }
-
-      if (items.length === 0) {
-        this.statusEl.setText("Ничего не найдено. Проверь запрос или настройки источников в «Настроить API».");
-        return;
-      }
-
-      this.statusEl.setText("Найдено книг: " + items.length);
-      for (const item of items) {
-        const card = resultsEl.createDiv({ cls: "sr-lib-item" });
-        const info = card.createDiv({ cls: "sr-lib-info" });
-        info.createDiv({ cls: "sr-lib-title", text: item.title });
-        info.createDiv({ cls: "sr-lib-sub", text: (item.author ? item.author + " · " : "") + item.meta });
-        const dlBtn = card.createEl("button", { cls: "sr-lib-dl", text: "Скачать" });
-        dlBtn.addEventListener("click", async () => {
-          await this.downloadAndOpenBook(item, dlBtn);
-        });
-      }
-    };
-
-    searchBtn.addEventListener("click", doSearch);
-    queryInput.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") doSearch();
-    });
-    queryInput.focus();
-  }
-
-  renderVideoApiTab() {
-    const customVideos = (this.plugin.data.videoSources || []).filter((s) => s && s.enabled !== false && s.url);
-    if (customVideos.length === 0) {
-      const box = this.bodyEl.createDiv({ cls: "sr-empty-api" });
-      box.createDiv({
-        text: "Видеобиблиотеки ещё не подключены. Добавь Jellyfin / Emby, Plex или свой JSON API в настройках плагина.",
-      });
-      const btn = box.createEl("button", { cls: "sr-lib-dl", text: "Открыть настройки API" });
-      btn.addEventListener("click", () => this.openApiSettings());
-      return;
-    }
-
-    const activeNames = customVideos.map((s) => s.name || s.type || "Video API");
-    this.bodyEl.createDiv({
-      cls: "sr-lib-hint",
-      text: "Источники видео: " + activeNames.join(", ") + ". Можно сохранить постер и описание на полку или открыть просмотр.",
-    });
-
-    const row = this.bodyEl.createDiv({ cls: "sr-lib-search-row" });
-    const queryInput = row.createEl("input", {
-      cls: "sr-lib-input",
-      type: "search",
-      placeholder: "Название фильма, сериала или видео…",
-    });
-    const searchBtn = row.createEl("button", { cls: "sr-lib-dl", text: "Найти" });
-    const resultsEl = this.bodyEl.createDiv({ cls: "sr-lib-results" });
-
-    const doSearch = async () => {
-      const q = queryInput.value.trim();
-      if (!q) return;
-      resultsEl.empty();
-      this.statusEl.setText("Ищу видео в подключённых библиотеках…");
-      const items = [];
-      for (const src of customVideos) {
-        try {
-          let found = [];
-          if (src.type === "jellyfin") found = await searchJellyfinSource(src, q);
-          else if (src.type === "plex") found = await searchPlexSource(src, q);
-          else found = await searchJsonVideoSource(src, q);
-          items.push(...found);
-        } catch (err) {
-          new Notice("Ошибка " + (src.name || "API") + ": " + String(err && err.message ? err.message : err), 4500);
-        }
-      }
-
-      if (items.length === 0) {
-        this.statusEl.setText("Ничего не найдено в подключённых видеобиблиотеках.");
-        return;
-      }
-
-      this.statusEl.setText("Найдено записей: " + items.length);
-      for (const item of items) {
-        const card = resultsEl.createDiv({ cls: "sr-lib-item" });
-        const info = card.createDiv({ cls: "sr-lib-info" });
-        info.createDiv({ cls: "sr-lib-title", text: item.title });
-        info.createDiv({ cls: "sr-lib-sub", text: item.meta || "" });
-
-        const actions = card.createDiv({ cls: "sr-lib-actions" });
-        const saveBtn = actions.createEl("button", { cls: "sr-lib-dl", text: "На полку" });
-        saveBtn.addEventListener("click", async () => {
-          await this.saveVideoToShelf(item, saveBtn);
-        });
-        const openUrl = item.watchUrl || item.streamUrl;
-        if (openUrl) {
-          const watchBtn = actions.createEl("button", { cls: "sr-lib-dl is-ghost", text: "Смотреть" });
-          watchBtn.addEventListener("click", () => window.open(openUrl, "_blank"));
-        }
-      }
-    };
-
-    searchBtn.addEventListener("click", doSearch);
-    queryInput.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") doSearch();
-    });
-    queryInput.focus();
-  }
-
-  async saveVideoToShelf(item, btn) {
-    try {
-      btn.disabled = true;
-      btn.setText("Сохраняю…");
-      const shelf = item.shelf || "Фильмы";
-      const stem = sanitizeFilename(item.title);
-      const adapter = this.app.vault.adapter;
-      await this.ensureFolder("assets");
-      await this.ensureFolder(shelf);
-
-      let coverRel = "";
-      if (item.coverUrl) {
-        try {
-          const cRes = await requestUrl({ url: item.coverUrl, headers: item.authHeaders || {} });
-          if (cRes.status >= 200 && cRes.status < 300 && cRes.arrayBuffer && cRes.arrayBuffer.byteLength > 400) {
-            const ctype = String((cRes.headers && (cRes.headers["content-type"] || cRes.headers["Content-Type"])) || "").toLowerCase();
-            const ext = ctype.includes("png") ? "png" : ctype.includes("webp") ? "webp" : "jpg";
-            const rand = Math.random().toString(16).slice(2, 8);
-            coverRel = "assets/" + stem + "-" + rand + "." + ext;
-            await adapter.writeBinary(coverRel, cRes.arrayBuffer);
-          }
-        } catch (_) {}
-      }
-
-      const cardId = Math.random().toString(16).slice(2, 10);
-      const today = new Date().toISOString().slice(0, 10);
-      const itemType = shelf === "Видео" ? "video" : "movie";
-      const status = "хочу посмотреть";
-      const esc = (s) => String(s || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-      const tags = Array.isArray(item.tags) && item.tags.length ? item.tags : ["imported"];
-
-      let md = "---\n";
-      md += 'id: "' + cardId + '"\n';
-      md += 'title: "' + esc(item.title) + '"\n';
-      md += 'shelf: "' + shelf + '"\n';
-      md += 'type: "' + itemType + '"\n';
-      md += 'status: "' + status + '"\n';
-      md += "created: " + today + "\n";
-      md += 'source_url: "' + esc(item.watchUrl || item.streamUrl || "") + '"\n';
-      md += 'cover: "' + esc(coverRel) + '"\n';
-      if (item.creator) md += 'author_or_creator: "' + esc(item.creator) + '"\n';
-      if (item.year) md += "year: " + Number(item.year) + "\n";
-      if (item.summary) md += 'summary: "' + esc(item.summary.replace(/\s+/g, " ").slice(0, 220)) + '"\n';
-      md += "tags:\n" + tags.map((t) => "  - " + String(t).toLowerCase().replace(/\s+/g, "-")).join("\n") + "\n";
-      md += "aliases: []\n---\n\n";
-      md += "# " + item.title + "\n\n";
-      if (coverRel) md += "![[" + coverRel + "|280]]\n\n";
-      md += "> [!info] Карточка\n";
-      md += "> - **Полка:** " + shelf + "\n";
-      md += "> - **Статус:** 📌 " + status + "\n";
-      if (item.creator) md += "> - **Автор / Режиссёр:** " + item.creator + "\n";
-      if (item.year) md += "> - **Год:** " + item.year + "\n";
-      if (item.watchUrl || item.streamUrl) md += "> - **Смотреть:** [Открыть](" + (item.watchUrl || item.streamUrl) + ")\n";
-      md += "\n";
-      if (item.summary) md += "## Описание\n\n" + item.summary + "\n";
-
-      const cardPath = await this.uniquePath(shelf, stem, "md");
-      const created = await this.app.vault.create(cardPath, md);
-      new Notice("Добавлено на полку «" + shelf + "»: " + item.title);
-      this.close();
-      await this.app.workspace.getLeaf("tab").openFile(created);
-    } catch (err) {
-      btn.disabled = false;
-      btn.setText("На полку");
-      this.statusEl.setText("Ошибка сохранения: " + String(err && err.message ? err.message : err));
-    }
-  }
-
-  async downloadAndOpenBook(item, btn) {
-    try {
-      btn.disabled = true;
-      btn.setText("Загрузка…");
-      this.statusEl.setText("Скачиваю «" + item.title + "»…");
-
-      const reqHeaders = item.authHeaders || {};
-      let ext = item.ext;
-      let bytes = null;
-      try {
-        const res = await requestUrl({ url: item.dlUrl, headers: reqHeaders });
-        if (res.status >= 200 && res.status < 300 && res.arrayBuffer && res.arrayBuffer.byteLength > 500) {
-          bytes = new Uint8Array(res.arrayBuffer);
-        }
-      } catch (_) {}
-
-      if (!bytes && item.fallbackPdf) {
-        const res2 = await requestUrl({ url: item.fallbackPdf, headers: reqHeaders });
-        if (res2.status >= 200 && res2.status < 300 && res2.arrayBuffer && res2.arrayBuffer.byteLength > 500) {
-          bytes = new Uint8Array(res2.arrayBuffer);
-          ext = "pdf";
-        }
-      }
-      if (!bytes) throw new Error("Файл недоступен для прямого скачивания.");
-
-      let coverBytes = null;
-      let coverExt = "jpg";
-      if (item.coverUrl) {
-        try {
-          const cRes = await requestUrl({ url: item.coverUrl, headers: reqHeaders });
-          if (cRes.status >= 200 && cRes.status < 300 && cRes.arrayBuffer && cRes.arrayBuffer.byteLength > 400) {
-            coverBytes = new Uint8Array(cRes.arrayBuffer);
-          }
-        } catch (_) {}
-      }
-
-      await this.saveImportedBook({
-        title: item.title,
-        author: item.author,
-        ext,
-        bytes,
-        coverBytes,
-        coverExt,
-        shelf: "Книги",
-        sourceUrl: item.dlUrl,
-      });
-    } catch (err) {
-      btn.disabled = false;
-      btn.setText("Скачать");
-      this.statusEl.setText("Ошибка скачивания: " + String(err && err.message ? err.message : err));
-    }
+    this.statusEl = contentEl.createDiv({ cls: "secretar-import-status" });
   }
 
   async ensureFolder(folder) {
@@ -4211,14 +3410,13 @@ class SecretarImportModal extends Modal {
         coverBytes,
         coverExt,
         shelf: this.selectedShelf,
-        sourceUrl: "",
       });
     } catch (err) {
       this.statusEl.setText("Ошибка импорта: " + String(err && err.message ? err.message : err));
     }
   }
 
-  async saveImportedBook({ title, author, ext, bytes, coverBytes, coverExt, shelf, sourceUrl }) {
+  async saveImportedBook({ title, author, ext, bytes, coverBytes, coverExt, shelf }) {
     const stem = sanitizeFilename(title);
     const adapter = this.app.vault.adapter;
     await this.ensureFolder("files");
@@ -4236,7 +3434,10 @@ class SecretarImportModal extends Modal {
     await adapter.writeBinary(fileRel, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 
     const cardId = Math.random().toString(16).slice(2, 10);
-    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const today = formatLocalDate(now);
+    const timeStr = formatLocalTime(now);
+    const dtStr = formatLocalDateTime(now);
     const itemType = shelf === "Книги" ? "book" : shelf === "Статьи" ? "article" : "note";
     const status = shelf === "Дневник" ? "записано" : "хочу прочитать";
 
@@ -4247,7 +3448,9 @@ class SecretarImportModal extends Modal {
     md += 'type: "' + itemType + '"\n';
     md += 'status: "' + status + '"\n';
     md += "created: " + today + "\n";
-    md += 'source_url: "' + (sourceUrl || "") + '"\n';
+    md += 'created_time: "' + timeStr + '"\n';
+    md += "created_at: " + dtStr + "\n";
+    md += 'source_url: ""\n';
     md += 'cover: "' + coverRel + '"\n';
     md += 'file: "' + fileRel + '"\n';
     if (author) md += 'author_or_creator: "' + String(author).replace(/"/g, '\\"') + '"\n';
@@ -4257,6 +3460,7 @@ class SecretarImportModal extends Modal {
     md += "> [!info] Карточка\n";
     md += "> - **Полка:** " + shelf + "\n";
     md += "> - **Статус:** 📌 " + status + "\n";
+    md += "> - **Дата:** " + formatDisplayDateRu(today) + ", " + timeStr + "\n";
     if (author) md += "> - **Автор:** " + author + "\n";
     md += "> - **Файл:** [[" + fileRel + "]]\n\n";
 
@@ -4274,6 +3478,375 @@ class SecretarImportModal extends Modal {
   }
 }
 
+/* -------------------- Interactive Liquid Glass Calendar View -------------------- */
+
+const SHELF_COLORS = {
+  "Дневник": "#a78bfa",
+  "Фильмы": "#60a5fa",
+  "Книги": "#34d399",
+  "Видео": "#fbbf24",
+  "Статьи": "#f472b6",
+};
+
+const SHELF_FILTERS = [
+  { key: "all", label: "Все" },
+  { key: "Дневник", label: "📔 Дневник" },
+  { key: "Фильмы", label: "🎬 Фильмы" },
+  { key: "Книги", label: "📚 Книги" },
+  { key: "Видео", label: "🎥 Видео" },
+  { key: "Статьи", label: "📰 Статьи" },
+];
+
+class SecretarCalendarView extends ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    const now = new Date();
+    this.viewYear = now.getFullYear();
+    this.viewMonth = now.getMonth();
+    this.selectedDate = formatLocalDate(now);
+    this.shelfFilter = "all";
+    this.composerOpen = false;
+    this.refreshTimer = null;
+  }
+
+  getViewType() {
+    return VIEW_TYPE_CALENDAR;
+  }
+
+  getDisplayText() {
+    return "Календарь";
+  }
+
+  getIcon() {
+    return "calendar";
+  }
+
+  async onOpen() {
+    this.contentEl.empty();
+    this.contentEl.addClass("sr-cal-root");
+    this.render();
+
+    const scheduleRefresh = () => {
+      if (this.refreshTimer) clearTimeout(this.refreshTimer);
+      this.refreshTimer = setTimeout(() => this.render(), 250);
+    };
+    this.registerEvent(this.app.vault.on("create", scheduleRefresh));
+    this.registerEvent(this.app.vault.on("delete", scheduleRefresh));
+    this.registerEvent(this.app.vault.on("rename", scheduleRefresh));
+    this.registerEvent(this.app.metadataCache.on("changed", scheduleRefresh));
+  }
+
+  async onClose() {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+    this.contentEl.empty();
+  }
+
+  collectEntries() {
+    const mdFiles = this.app.vault.getMarkdownFiles();
+    const byDate = new Map();
+
+    for (const file of mdFiles) {
+      if (file.path === "Главная.md") continue;
+      const cache = this.app.metadataCache.getFileCache(file);
+      const fm = (cache && cache.frontmatter) || {};
+      const shelf = String(fm.shelf || file.parent?.name || "Заметки").trim();
+      if (this.shelfFilter !== "all" && shelf.toLowerCase() !== this.shelfFilter.toLowerCase()) {
+        continue;
+      }
+
+      let dateKey = "";
+      let timeStr = "";
+      let sortKey = "";
+
+      if (fm.created_at) {
+        const rawDt = String(fm.created_at).trim();
+        const m = rawDt.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+        if (m) {
+          dateKey = m[1];
+          timeStr = m[2];
+          sortKey = rawDt;
+        }
+      }
+      if (!dateKey && fm.created) {
+        const rawD = String(fm.created).trim().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(rawD)) {
+          dateKey = rawD;
+          if (fm.created_time) {
+            const mT = String(fm.created_time).trim().match(/(\d{2}:\d{2})/);
+            if (mT) timeStr = mT[1];
+          }
+          if (!timeStr && file.stat && file.stat.ctime) {
+            const cdt = new Date(file.stat.ctime);
+            if (formatLocalDate(cdt) === dateKey) timeStr = formatLocalTime(cdt);
+          }
+          sortKey = dateKey + "T" + (timeStr || "00:00");
+        }
+      }
+      if (!dateKey) {
+        const fallback = new Date((file.stat && file.stat.ctime) || Date.now());
+        dateKey = formatLocalDate(fallback);
+        timeStr = formatLocalTime(fallback);
+        sortKey = formatLocalDateTime(fallback);
+      }
+
+      if (!byDate.has(dateKey)) byDate.set(dateKey, []);
+      byDate.get(dateKey).push({
+        file,
+        title: String(fm.title || file.basename),
+        shelf,
+        status: String(fm.status || ""),
+        rating: fm.rating != null ? fm.rating : null,
+        summary: String(fm.summary || ""),
+        dateKey,
+        timeStr: timeStr || "--:--",
+        sortKey,
+      });
+    }
+
+    for (const arr of byDate.values()) {
+      arr.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+    }
+    return byDate;
+  }
+
+  render() {
+    const byDate = this.collectEntries();
+    const todayKey = formatLocalDate(new Date());
+    this.contentEl.empty();
+
+    /* --- Top Navigation Bar --- */
+    const topbar = this.contentEl.createDiv({ cls: "sr-cal-topbar" });
+    const nav = topbar.createDiv({ cls: "sr-cal-nav" });
+
+    const prevBtn = nav.createEl("button", { cls: "sr-cal-btn is-icon", text: "‹" });
+    prevBtn.setAttribute("title", "Предыдущий месяц");
+    prevBtn.addEventListener("click", () => {
+      this.viewMonth--;
+      if (this.viewMonth < 0) { this.viewMonth = 11; this.viewYear--; }
+      this.render();
+    });
+
+    nav.createDiv({
+      cls: "sr-cal-title",
+      text: RU_MONTHS[this.viewMonth] + " " + this.viewYear,
+    });
+
+    const nextBtn = nav.createEl("button", { cls: "sr-cal-btn is-icon", text: "›" });
+    nextBtn.setAttribute("title", "Следующий месяц");
+    nextBtn.addEventListener("click", () => {
+      this.viewMonth++;
+      if (this.viewMonth > 11) { this.viewMonth = 0; this.viewYear++; }
+      this.render();
+    });
+
+    const todayBtn = nav.createEl("button", { cls: "sr-cal-btn", text: "Сегодня" });
+    todayBtn.addEventListener("click", () => {
+      const now = new Date();
+      this.viewYear = now.getFullYear();
+      this.viewMonth = now.getMonth();
+      this.selectedDate = formatLocalDate(now);
+      this.render();
+    });
+
+    const filters = topbar.createDiv({ cls: "sr-cal-filters" });
+    for (const f of SHELF_FILTERS) {
+      const pill = filters.createEl("button", {
+        cls: "sr-cal-pill" + (this.shelfFilter === f.key ? " is-active" : ""),
+        text: f.label,
+      });
+      pill.addEventListener("click", () => {
+        this.shelfFilter = f.key;
+        this.render();
+      });
+    }
+
+    /* --- 2-Column Body: Month Grid + Selected Day Timeline --- */
+    const wrap = this.contentEl.createDiv({ cls: "sr-cal-wrap" });
+    const main = wrap.createDiv({ cls: "sr-cal-main" });
+    const grid = main.createDiv({ cls: "sr-cal-grid" });
+
+    ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].forEach((d) => {
+      grid.createDiv({ cls: "sr-cal-dow", text: d });
+    });
+
+    const firstOfMonth = new Date(this.viewYear, this.viewMonth, 1);
+    const startOffset = (firstOfMonth.getDay() + 6) % 7; // Monday = 0
+    const startDate = new Date(this.viewYear, this.viewMonth, 1 - startOffset);
+
+    for (let i = 0; i < 42; i++) {
+      const cellDate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
+      const key = formatLocalDate(cellDate);
+      const isOther = cellDate.getMonth() !== this.viewMonth;
+      const isToday = key === todayKey;
+      const isSel = key === this.selectedDate;
+      const entries = byDate.get(key) || [];
+
+      const cell = grid.createDiv({
+        cls: "sr-cal-day" + (isOther ? " is-other" : "") + (isToday ? " is-today" : "") + (isSel ? " is-selected" : ""),
+      });
+
+      const top = cell.createDiv({ cls: "sr-cal-day-top" });
+      top.createSpan({ cls: "sr-cal-num", text: String(cellDate.getDate()) });
+      if (entries.length > 0) {
+        top.createSpan({ cls: "sr-cal-count", text: String(entries.length) });
+      }
+
+      if (entries.length > 0) {
+        const dots = cell.createDiv({ cls: "sr-cal-dots" });
+        const uniqueShelves = Array.from(new Set(entries.map((e) => e.shelf))).slice(0, 6);
+        for (const sh of uniqueShelves) {
+          const dot = dots.createSpan({ cls: "sr-cal-dot" });
+          dot.style.background = SHELF_COLORS[sh] || "#94a3b8";
+          dot.setAttribute("title", sh);
+        }
+      }
+
+      cell.addEventListener("click", () => {
+        this.selectedDate = key;
+        if (isOther) {
+          this.viewYear = cellDate.getFullYear();
+          this.viewMonth = cellDate.getMonth();
+        }
+        this.composerOpen = false;
+        this.render();
+      });
+    }
+
+    /* --- Right Day Timeline Panel --- */
+    const side = wrap.createDiv({ cls: "sr-cal-side" });
+    const dayEntries = byDate.get(this.selectedDate) || [];
+
+    const head = side.createDiv({ cls: "sr-cal-side-head" });
+    const headInfo = head.createDiv();
+    headInfo.createDiv({ cls: "sr-cal-side-title", text: formatDisplayDateRu(this.selectedDate) });
+    headInfo.createDiv({ cls: "sr-cal-side-sub", text: "Записей: " + dayEntries.length });
+
+    const addBtn = head.createEl("button", { cls: "sr-cal-btn is-primary", text: "+ Запись в дневник" });
+    addBtn.addEventListener("click", () => {
+      this.composerOpen = !this.composerOpen;
+      this.render();
+    });
+
+    if (this.composerOpen) {
+      this.renderDiaryComposer(side);
+    }
+
+    const listEl = side.createDiv({ cls: "sr-cal-list" });
+    if (dayEntries.length === 0) {
+      listEl.createDiv({
+        cls: "sr-cal-empty",
+        text: "За этот день пока нет записей. Нажми «+ Запись в дневник» или отправь голосовое Telegram-боту.",
+      });
+      return;
+    }
+
+    for (const entry of dayEntries) {
+      const card = listEl.createDiv({ cls: "sr-cal-entry" });
+      card.createDiv({ cls: "sr-cal-entry-time", text: entry.timeStr });
+      const body = card.createDiv({ cls: "sr-cal-entry-body" });
+      const eHead = body.createDiv({ cls: "sr-cal-entry-head" });
+      eHead.createSpan({ cls: "sr-cal-entry-title", text: entry.title });
+      const shPill = eHead.createSpan({ cls: "sr-cal-entry-shelf", text: entry.shelf });
+      if (SHELF_COLORS[entry.shelf]) {
+        shPill.style.borderLeft = "3px solid " + SHELF_COLORS[entry.shelf];
+      }
+      if (entry.rating != null && entry.rating !== "") {
+        eHead.createSpan({ cls: "sr-cal-entry-rating", text: "★ " + entry.rating + "/10" });
+      }
+      if (entry.summary) {
+        body.createDiv({ cls: "sr-cal-entry-snip", text: entry.summary });
+      }
+      card.addEventListener("click", async () => {
+        await this.app.workspace.getLeaf("tab").openFile(entry.file);
+      });
+    }
+  }
+
+  renderDiaryComposer(parent) {
+    const box = parent.createDiv({ cls: "sr-cal-composer" });
+    const titleInp = box.createEl("input", {
+      type: "text",
+      placeholder: "Короткий заголовок (опционально)…",
+    });
+    const textArea = box.createEl("textarea", {
+      placeholder: "Мысль или событие дня (например: сегодня я ничего не делал)…",
+    });
+    const actions = box.createDiv({ cls: "sr-cal-nav" });
+    const saveBtn = actions.createEl("button", { cls: "sr-cal-btn is-primary", text: "Сохранить" });
+    const cancelBtn = actions.createEl("button", { cls: "sr-cal-btn", text: "Отмена" });
+
+    const commit = async () => {
+      const bodyText = textArea.value.trim();
+      if (!bodyText) {
+        new Notice("Напиши текст заметки.");
+        return;
+      }
+      const now = new Date();
+      const timeStr = formatLocalTime(now);
+      const secStr = pad2(now.getSeconds());
+      const dateStr = this.selectedDate;
+      const dtStr = dateStr + "T" + timeStr + ":" + secStr;
+      const rawTitle = titleInp.value.trim() || bodyText.split(/\r?\n/)[0].slice(0, 48);
+      const stem = sanitizeFilename(rawTitle);
+
+      const adapter = this.app.vault.adapter;
+      if (!(await adapter.exists("Дневник"))) await adapter.mkdir("Дневник");
+      let cardPath = "Дневник/" + stem + ".md";
+      let n = 2;
+      while (await adapter.exists(cardPath)) {
+        cardPath = "Дневник/" + stem + " (" + n + ").md";
+        n++;
+      }
+
+      const cardId = Math.random().toString(16).slice(2, 10);
+      const summary = bodyText.replace(/\s+/g, " ").slice(0, 140);
+      const esc = (s) => String(s || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      const md =
+        "---\n" +
+        'id: "' + cardId + '"\n' +
+        'title: "' + esc(rawTitle) + '"\n' +
+        'shelf: "Дневник"\n' +
+        'type: "diary"\n' +
+        'status: "записано"\n' +
+        "created: " + dateStr + "\n" +
+        'created_time: "' + timeStr + '"\n' +
+        "created_at: " + dtStr + "\n" +
+        'source_url: ""\n' +
+        'cover: ""\n' +
+        'summary: "' + esc(summary) + '"\n' +
+        "tags:\n  - дневник\naliases: []\n---\n\n" +
+        "# " + rawTitle + "\n\n" +
+        "> [!info] Карточка\n" +
+        "> - **Полка:** Дневник\n" +
+        "> - **Статус:** 📝 записано\n" +
+        "> - **Дата:** " + formatDisplayDateRu(dateStr) + ", " + timeStr + "\n\n" +
+        "## Заметка\n\n" + bodyText + "\n";
+
+      await this.app.vault.create(cardPath, md);
+      this.composerOpen = false;
+      new Notice("Записано в дневник: " + rawTitle);
+      this.render();
+    };
+
+    saveBtn.addEventListener("click", commit);
+    cancelBtn.addEventListener("click", () => {
+      this.composerOpen = false;
+      this.render();
+    });
+    textArea.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+        ev.preventDefault();
+        commit();
+      }
+    });
+    textArea.focus();
+  }
+}
+
 /* -------------------- Plugin Entry Point -------------------- */
 
 class SecretarReaderPlugin extends Plugin {
@@ -4285,48 +3858,63 @@ class SecretarReaderPlugin extends Plugin {
         width: "normal",
         progress: {},
         highlights: {},
-        enableGutenberg: true,
-        enableOpenLibrary: true,
-        enableArchiveOrg: true,
-        enableWikisource: true,
-        enableArxiv: true,
-        bookSources: [],
-        videoSources: [],
       },
       (await this.loadData()) || {}
     );
     if (!this.data.highlights) this.data.highlights = {};
-    if (!Array.isArray(this.data.bookSources)) this.data.bookSources = [];
-    if (!Array.isArray(this.data.videoSources)) this.data.videoSources = [];
 
     this.registerView(VIEW_TYPE, (leaf) => new SecretarReaderView(leaf, this));
+    this.registerView(VIEW_TYPE_CALENDAR, (leaf) => new SecretarCalendarView(leaf, this));
     this.registerExtensions(SUPPORTED_EXTS, VIEW_TYPE);
-    this.addSettingTab(new SecretarReaderSettingTab(this.app, this));
 
     this.addRibbonIcon("book-open", "Secretar: Закинуть книгу или файл", () => {
-      new SecretarImportModal(this.app, this, "local").open();
+      new SecretarImportModal(this.app, this).open();
+    });
+
+    this.addRibbonIcon("calendar", "Secretar: Открыть календарь записей", () => {
+      this.openCalendarView();
     });
 
     this.addCommand({
       id: "secretar-import-file",
-      name: "Закинуть книгу или открыть библиотеку",
-      callback: () => new SecretarImportModal(this.app, this, "local").open(),
+      name: "Закинуть книгу или файл",
+      callback: () => new SecretarImportModal(this.app, this).open(),
     });
 
     this.addCommand({
-      id: "secretar-search-video",
-      name: "Поиск по видеобиблиотеке (API)",
-      callback: () => new SecretarImportModal(this.app, this, "video").open(),
+      id: "secretar-open-calendar",
+      name: "Открыть календарь записей",
+      callback: () => this.openCalendarView(),
     });
 
     this.registerDomEvent(document, "click", (ev) => {
-      const link = ev.target && ev.target.closest ? ev.target.closest('a[href="#secretar-import"]') : null;
-      if (link) {
+      const target = ev.target && ev.target.closest ? ev.target : null;
+      if (!target) return;
+      const importLink = target.closest('a[href="#secretar-import"], a[data-href="#secretar-import"]');
+      if (importLink) {
         ev.preventDefault();
         ev.stopPropagation();
-        new SecretarImportModal(this.app, this, "local").open();
+        new SecretarImportModal(this.app, this).open();
+        return;
+      }
+      const calLink = target.closest('a[href="#secretar-calendar"], a[data-href="#secretar-calendar"]');
+      if (calLink) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.openCalendarView();
       }
     });
+  }
+
+  async openCalendarView() {
+    const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE_CALENDAR);
+    if (existing.length > 0) {
+      this.app.workspace.revealLeaf(existing[0]);
+      return;
+    }
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({ type: VIEW_TYPE_CALENDAR, active: true });
+    this.app.workspace.revealLeaf(leaf);
   }
 
   getProgress(path) {
@@ -4453,24 +4041,31 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(pdir.join("manifest.json")).unwrap())
                 .unwrap();
         assert_eq!(manifest["id"].as_str(), Some(PLUGIN_ID));
-        assert_eq!(manifest["version"].as_str(), Some("1.4.0"));
+        assert_eq!(manifest["version"].as_str(), Some("1.5.0"));
+
+        let styles_css = std::fs::read_to_string(pdir.join("styles.css")).unwrap();
+        assert!(styles_css.starts_with("/* secretar-reader-v6 */"));
+        assert!(styles_css.contains("user-select: text !important"));
 
         let main_js = std::fs::read_to_string(pdir.join("main.js")).unwrap();
-        assert!(main_js.starts_with("/* secretar-reader-v5 */"));
+        assert!(main_js.starts_with("/* secretar-reader-v6 */"));
         assert!(main_js.starts_with(PLUGIN_VERSION_MARKER));
         assert!(main_js.contains("parseMobi"));
         assert!(main_js.contains("parseRtf"));
         assert!(main_js.contains("parseOdt"));
         assert!(main_js.contains("syncHighlightToCard"));
-        assert!(main_js.contains("gutendex.com"));
-        assert!(main_js.contains("openlibrary.org"));
-        assert!(main_js.contains("SecretarReaderSettingTab"));
-        assert!(main_js.contains("searchOpdsSource"));
-        assert!(main_js.contains("searchJellyfinSource"));
-        assert!(main_js.contains("searchJsonVideoSource"));
-        assert!(main_js.contains("searchWikisourceCatalog"));
-        assert!(main_js.contains("searchArchiveOrgCatalog"));
-        assert!(main_js.contains("searchArxivCatalog"));
+        assert!(main_js.contains("renderMarksFootnote"));
+        assert!(main_js.contains("SecretarCalendarView"));
+        assert!(main_js.contains("Мои отметки"));
+        assert!(!main_js.contains("gutendex.com"));
+        assert!(!main_js.contains("openlibrary.org"));
+        assert!(!main_js.contains("searchOpdsSource"));
+        assert!(!main_js.contains("searchJellyfinSource"));
+        assert!(!main_js.contains("searchJsonVideoSource"));
+        assert!(!main_js.contains("searchWikisourceCatalog"));
+        assert!(!main_js.contains("searchArchiveOrgCatalog"));
+        assert!(!main_js.contains("searchArxivCatalog"));
+        assert!(!main_js.contains("SecretarReaderSettingTab"));
 
         let list: Vec<String> = serde_json::from_str(
             &std::fs::read_to_string(obsidian.join("community-plugins.json")).unwrap(),

@@ -1,7 +1,7 @@
 use crate::domain::ShelfInfo;
 
-pub const BASE_VERSION_MARKER: &str = "# secretar-base-v2";
-pub const HOME_VERSION_MARKER: &str = "secretar_home: 3";
+pub const BASE_VERSION_MARKER: &str = "# secretar-base-v3";
+pub const HOME_VERSION_MARKER: &str = "secretar_home: 4";
 
 /// Generate a valid Obsidian Bases (`.base`) YAML file with a poster showcase gallery (`🎬 Витрина`),
 /// glass status pills (`✅ Просмотрено` / `📌 Не просмотрено`), and bilingual status filters.
@@ -76,6 +76,8 @@ properties:
     displayName: "Превью"
   formula.created_day:
     displayName: "Дата"
+  note.created_time:
+    displayName: "Время"
 
 "##
     );
@@ -350,6 +352,41 @@ properties:
       - formula.created_day
 "#
         .to_string()
+    } else if lower == "дневник" || lower == "diary" {
+        r#"views:
+  - type: cards
+    name: "✨ Витрина"
+    image: formula.poster
+    imageFit: cover
+    imageAspectRatio: 0.7
+    cardSize: 240
+    sort:
+      - property: created_at
+        direction: DESC
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.status_pill
+      - summary
+      - formula.created_day
+      - created_time
+
+  - type: table
+    name: "📋 Таблица"
+    sort:
+      - property: created_at
+        direction: DESC
+      - property: created
+        direction: DESC
+    order:
+      - file.name
+      - formula.created_day
+      - created_time
+      - formula.status_badge
+      - tags
+"#
+        .to_string()
     } else {
         r#"views:
   - type: cards
@@ -422,7 +459,7 @@ pub fn render_home_markdown(shelves: &[ShelfInfo]) -> String {
         ));
     }
 
-    out.push_str("\n[📥 Закинуть книгу или текстовый файл](#secretar-import)\n\n");
+    out.push_str("\n[📥 Закинуть книгу или файл](#secretar-import)   [📅 Открыть календарь](#secretar-calendar)\n\n");
 
     if let Some(movies) = shelves.iter().find(|s| {
         let l = s.name.to_lowercase();
@@ -447,19 +484,17 @@ pub fn render_home_markdown(shelves: &[ShelfInfo]) -> String {
     }
 
     out.push_str(
-        "> [!tip]- Темы оформления и встроенная читалка\n\
-> **Встроенная читалка Secretar Reader** открывает `.epub`, `.fb2`, `.txt`, `.docx` и `.pdf` прямо внутри Obsidian (оглавление, закладка главы/скролла, шрифт, поиск и редактирование `.txt`).\n\
-> - Чтобы включить её один раз: **Настройки → Сторонние плагины → Включить** (плагин **Secretar Reader** уже установлен и активирован).\n\
+        "> [!tip]- Темы оформления, читалка и календарь\n\
+> **Встроенная читалка Secretar Reader** открывает `.epub`, `.fb2`, `.mobi`, `.cbz`, `.docx`, `.odt`, `.rtf`, `.html` и текстовые файлы прямо внутри Obsidian. Выдели любой фрагмент текста в книге и нажми **«Цитата»** или **«Комментарий»** — он сразу сохранится в раздел **«Мои отметки»** внизу книги и в её карточке.\n\
 > - Добавить книгу можно кнопкой выше, через иконку книги на левой панели или просто перетащив файл в папку `vault/Inbox/`.\n\
->\n\
-> Переключай стеклянные темы в **Настройки → Оформление → Темы**:\n\
-> - **Secretar Midnight Glass** — тёмное графитово-синее стекло (Apple TV+)\n\
-> - **Secretar Aurora Emerald** — северное сияние и изумрудное стекло\n\
-> - **Secretar Cinema Amber** — тёплый кинозал и дымчато-янтарное стекло\n\
-> - **Secretar Cyber Violet** — глубокий аметист и неоновое стекло\n\
-> - **Secretar Frost Light** — светлое «морозное» стекло (visionOS)\n\
->\n\
-> Отправляй голосовые, текст, ссылки или файлы Telegram-боту — карточки, обложки и `[[связи]]` появятся здесь автоматически. Для английского режима: `/lang en`.\n",
+> - **Календарь записей** (`📅 Открыть календарь` или иконка календаря слева) показывает все записи и дневник по дням и точному времени, а также позволяет быстро добавить запись в дневник прямо за выбранный день.\n\
+> - Переключай стеклянные темы в **Настройки → Оформление → Темы**:\n\
+>   - **Secretar Midnight Glass** — тёмное графитово-синее стекло (Apple TV+)\n\
+>   - **Secretar Aurora Emerald** — северное сияние и изумрудное стекло\n\
+>   - **Secretar Cinema Amber** — тёплый кинозал и дымчато-янтарное стекло\n\
+>   - **Secretar Cyber Violet** — глубокий аметист и неоновое стекло\n\
+>   - **Secretar Frost Light** — светлое «морозное» стекло (visionOS)\n\
+> - Отправляй голосовые, текст, ссылки или файлы Telegram-боту — карточки, обложки и `[[связи]]` появятся здесь автоматически. Для английского режима: `/lang en`.\n",
     );
 
     out
@@ -498,6 +533,7 @@ mod tests {
         let yaml = render_shelf_base("Дневник", "Дневник");
         assert!(yaml.contains("✨ Витрина"));
         assert!(yaml.contains("📋 Таблица"));
+        assert!(yaml.contains("created_time"));
     }
 
     #[test]
@@ -507,6 +543,7 @@ mod tests {
         assert!(md.contains(HOME_VERSION_MARKER));
         assert!(!md.contains("<!--"));
         assert!(md.contains("#secretar-import"));
+        assert!(md.contains("#secretar-calendar"));
         assert!(md.contains("> [!shelves]"));
         assert!(md.contains("![[Фильмы/Фильмы.base#📌 Хочу посмотреть]]"));
         assert!(md.contains("Secretar Midnight Glass"));

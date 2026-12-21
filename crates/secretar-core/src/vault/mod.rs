@@ -96,32 +96,6 @@ impl VaultManager {
         Ok(format!("files/{saved_name}"))
     }
 
-    /// Save downloaded document/ebook bytes atomically into `<Vault>/files/`, returning `files/...`.
-    pub fn store_attachment_bytes(&self, bytes: &[u8], desired_name: &str) -> CoreResult<String> {
-        std::fs::create_dir_all(&self.files_dir)?;
-        let (raw_stem, ext) = split_filename_ext(desired_name);
-        let stem = sanitize_filename(&raw_stem);
-        let suffix = if ext.is_empty() {
-            String::new()
-        } else {
-            format!(".{ext}")
-        };
-        let mut target = self.files_dir.join(format!("{stem}{suffix}"));
-        let mut counter = 2usize;
-        while target.exists() {
-            target = self.files_dir.join(format!("{stem} ({counter}){suffix}"));
-            counter += 1;
-        }
-        let tmp = target.with_extension("tmp");
-        std::fs::write(&tmp, bytes)?;
-        std::fs::rename(&tmp, &target)?;
-        let saved_name = target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("attachment");
-        Ok(format!("files/{saved_name}"))
-    }
-
     /// Save raw cover image bytes into `<Vault>/assets/`, returning the bare filename.
     pub fn store_cover_bytes(&self, bytes: &[u8], stem: &str, ext: &str) -> CoreResult<String> {
         std::fs::create_dir_all(&self.assets_dir)?;
@@ -429,7 +403,16 @@ impl VaultManager {
             item.user_notes
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or(&item.body_markdown)
+                .or_else(|| {
+                    let b = item.body_markdown.trim();
+                    (!b.is_empty()).then_some(b)
+                })
+                .or_else(|| {
+                    let s = item.summary.trim();
+                    (!s.is_empty()).then_some(s)
+                })
+                .or_else(|| raw_transcript.map(str::trim).filter(|t| !t.is_empty()))
+                .unwrap_or("")
                 .trim()
                 .to_string()
         } else {
@@ -842,159 +825,6 @@ impl VaultManager {
             }
         }
         Ok(entry)
-    }
-
-    /// Attach a downloaded file (and optional cover/source_url if missing) to an existing card,
-    /// preserving all user notes, rating, status, highlights, links, and transcripts.
-    pub async fn attach_file_to_card(
-        &self,
-        card_id: &str,
-        attachment_rel_path: &str,
-        cover_filename: Option<&str>,
-        source_url: Option<&str>,
-        lang: AppLanguage,
-    ) -> CoreResult<SavedCard> {
-        let _guard = self.lock.lock().await;
-        let mut entry = self
-            .index
-            .get(card_id)?
-            .ok_or_else(|| CoreError::NotFound(format!("card '{card_id}' not found")))?;
-        let file_path = self.vault_path.join(&entry.rel_path);
-        if !file_path.exists() {
-            return Err(CoreError::NotFound(format!(
-                "card file '{}' no longer exists",
-                file_path.display()
-            )));
-        }
-
-        let existing_md = std::fs::read_to_string(&file_path)?;
-        let old = parse_existing_card_sections(&existing_md);
-        let is_diary = {
-            let sl = entry.shelf.to_lowercase();
-            sl.contains("дневник") || sl.contains("diary")
-        };
-
-        let title = old.title.clone().unwrap_or_else(|| entry.title.clone());
-        let status = old.status.clone().unwrap_or_else(|| entry.status.clone());
-        let rating = old.rating.or(entry.rating);
-        let item_type = old
-            .item_type
-            .clone()
-            .unwrap_or_else(|| guess_item_type(&entry.shelf));
-
-        let existing_cover = old
-            .cover_rel_path
-            .filter(|p| !p.trim().is_empty() && self.vault_path.join(p).exists())
-            .or_else(|| {
-                entry
-                    .cover_rel_path
-                    .clone()
-                    .filter(|p| !p.trim().is_empty() && self.vault_path.join(p).exists())
-            });
-        let cover_rel_path = existing_cover
-            .or_else(|| cover_filename.map(|name| format!("assets/{name}")))
-            .unwrap_or_default();
-
-        let final_source_url = old
-            .source_url
-            .filter(|u| !u.trim().is_empty())
-            .or_else(|| source_url.filter(|u| !u.trim().is_empty()).map(str::to_string))
-            .unwrap_or_default();
-
-        let summary = old
-            .summary
-            .clone()
-            .unwrap_or_else(|| entry.summary.clone());
-        let tags = if old.tags.is_empty() {
-            entry.tags.clone()
-        } else {
-            old.tags
-        };
-        let aliases = if old.aliases.is_empty() {
-            entry.aliases.clone()
-        } else {
-            old.aliases
-        };
-
-        let render_data = CardRenderData {
-            lang,
-            id: entry.id.clone(),
-            title: title.clone(),
-            shelf: entry.shelf.clone(),
-            item_type,
-            status: status.clone(),
-            rating,
-            created: old.created.unwrap_or(entry.created_at),
-            updated: Some(Utc::now()),
-            source_url: final_source_url,
-            cover_rel_path: cover_rel_path.clone(),
-            attachment_rel_path: attachment_rel_path.to_string(),
-            author_or_creator: old.author_or_creator.unwrap_or_default(),
-            year: old.year,
-            summary: summary.clone(),
-            short_description: String::new(),
-            description_body: old.description_body,
-            user_notes: old.user_notes,
-            tags: tags.clone(),
-            aliases: aliases.clone(),
-            highlights_markdown: old.highlights_markdown,
-            related_links: old.related_links,
-            transcripts: old.transcripts,
-            is_diary,
-        };
-
-        let md = render_card_markdown(&render_data);
-        let tmp_path = file_path.with_extension("md.tmp");
-        std::fs::write(&tmp_path, md)?;
-        std::fs::rename(&tmp_path, &file_path)?;
-
-        let cover_opt = if cover_rel_path.is_empty() {
-            None
-        } else {
-            Some(cover_rel_path)
-        };
-        let attach_opt = Some(attachment_rel_path.to_string());
-
-        entry.cover_rel_path = cover_opt.clone();
-        entry.attachment_rel_path = attach_opt.clone();
-        self.index.upsert(entry.clone())?;
-
-        Ok(SavedCard {
-            id: entry.id,
-            title,
-            shelf: entry.shelf,
-            status,
-            rating,
-            file_path,
-            cover_rel_path: cover_opt,
-            attachment_rel_path: attach_opt,
-            tags,
-            summary,
-            created_shelf: false,
-            updated_existing: true,
-        })
-    }
-
-    /// Build a search query for book catalogs including the saved author when available.
-    pub async fn card_book_search_query(&self, card_id: &str) -> Option<String> {
-        let _guard = self.lock.lock().await;
-        let entry = self.index.get(card_id).ok()??;
-        let path = self.vault_path.join(&entry.rel_path);
-        let title = entry.title.trim().to_string();
-        if let Ok(md) = std::fs::read_to_string(&path) {
-            let old = parse_existing_card_sections(&md);
-            if let Some(author) = old
-                .author_or_creator
-                .as_deref()
-                .map(str::trim)
-                .filter(|a| !a.is_empty())
-            {
-                if !title.to_lowercase().contains(&author.to_lowercase()) {
-                    return Some(format!("{title} {author}"));
-                }
-            }
-        }
-        (!title.is_empty()).then_some(title)
     }
 
     /// Delete a card file from the Vault, remove it from the index, and clean incoming wikilinks.
@@ -2051,80 +1881,6 @@ mod tests {
         let movie_after_del = std::fs::read_to_string(&saved_movie.file_path).unwrap();
         assert!(!movie_after_del.contains("Мысли о свободе воли"));
         assert!(!movie_after_del.contains("## Связанные заметки"));
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[tokio::test]
-    async fn attaches_downloaded_book_bytes_preserving_notes_and_highlights() {
-        let root = std::env::temp_dir().join(format!("secretar-attach-{}", Uuid::new_v4().simple()));
-        let vault_dir = root.join("vault");
-        let data_dir = root.join("data");
-        let mgr = VaultManager::new(vault_dir.clone(), &data_dir, false).expect("vault mgr");
-        mgr.ensure_initialized().await.expect("init");
-
-        let book = ExtractedItem {
-            action: CardAction::Create,
-            target_card_id: None,
-            title: "Мёртвые души".into(),
-            shelf: "Книги".into(),
-            create_new_shelf: false,
-            item_type: "book".into(),
-            status: "хочу прочитать".into(),
-            rating: Some(9.0),
-            summary: "Поэма Гоголя.".into(),
-            body_markdown: String::new(),
-            user_notes: Some("Важная классика.".into()),
-            tags: vec!["классика".into()],
-            source_url: None,
-            search_query: None,
-            author_or_creator: Some("Николай Гоголь".into()),
-            year: Some(1842),
-            is_diary: false,
-        };
-        let saved = mgr
-            .save_card(&book, &EnrichedMetadata::default(), None, None, false, AppLanguage::Ru)
-            .await
-            .unwrap();
-
-        // Inject a highlight callout section simulating Secretar Reader sync.
-        let orig_md = std::fs::read_to_string(&saved.file_path).unwrap();
-        let with_hl = format!(
-            "{orig_md}\n## Цитаты и заметки\n\n> [!note] Глава 1\n> Цитата из книги.\n"
-        );
-        std::fs::write(&saved.file_path, with_hl).unwrap();
-
-        let rel_file = mgr
-            .store_attachment_bytes(b"fake-epub-content", "Мёртвые души.epub")
-            .unwrap();
-        assert_eq!(rel_file, "files/Мёртвые души.epub");
-        let rel_file2 = mgr
-            .store_attachment_bytes(b"fake-epub-2", "Мёртвые души.epub")
-            .unwrap();
-        assert_eq!(rel_file2, "files/Мёртвые души (2).epub");
-
-        let cover_name = mgr
-            .store_cover_bytes(b"fake-jpg", "Мёртвые души", "jpg")
-            .unwrap();
-        let updated = mgr
-            .attach_file_to_card(
-                &saved.id,
-                &rel_file,
-                Some(&cover_name),
-                Some("https://example.com/book.epub"),
-                AppLanguage::Ru,
-            )
-            .await
-            .unwrap();
-        assert_eq!(updated.attachment_rel_path.as_deref(), Some("files/Мёртвые души.epub"));
-        assert_eq!(updated.cover_rel_path.as_deref(), Some("assets/Мёртвые души.jpg"));
-        assert_eq!(updated.rating, Some(9.0));
-
-        let md = std::fs::read_to_string(&saved.file_path).unwrap();
-        assert!(md.contains("file: \"files/Мёртвые души.epub\""));
-        assert!(md.contains("[[files/Мёртвые души.epub]]"));
-        assert!(md.contains("Важная классика."));
-        assert!(md.contains("Цитата из книги."));
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 pub const DEFAULT_THEME_NAME: &str = "Secretar Midnight Glass";
-pub const THEME_VERSION_MARKER: &str = "/* secretar-glass-theme-v4 */";
+pub const THEME_VERSION_MARKER: &str = "/* secretar-glass-theme-v5 */";
 
 /// Design tokens for one built-in Secretar Liquid Glass theme for Obsidian.
 #[derive(Debug, Clone)]
@@ -771,11 +771,14 @@ a.tag:hover {{
 }}
 
 a.sg-import-btn,
-.secretar-dashboard a[href="#secretar-import"] {{
+.secretar-dashboard a[href="#secretar-import"],
+.secretar-dashboard a[href="#secretar-calendar"] {{
   display: inline-flex;
   align-items: center;
   gap: 8px;
   padding: 10px 18px;
+  margin-right: 10px;
+  margin-bottom: 6px;
   border-radius: 999px;
   background: rgba({accent_rgb}, 0.16);
   color: {text_primary} !important;
@@ -791,7 +794,8 @@ a.sg-import-btn,
 }}
 
 a.sg-import-btn:hover,
-.secretar-dashboard a[href="#secretar-import"]:hover {{
+.secretar-dashboard a[href="#secretar-import"]:hover,
+.secretar-dashboard a[href="#secretar-calendar"]:hover {{
   transform: translateY(-2px);
   background: rgba({accent_rgb}, 0.26);
   border-color: var(--sg-glass-border-hover);

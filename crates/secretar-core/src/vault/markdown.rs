@@ -1,6 +1,6 @@
 use crate::config::AppLanguage;
 use crate::domain::EnrichedMetadata;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 
 const WINDOWS_RESERVED_NAMES: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
@@ -121,7 +121,15 @@ pub struct ExistingCardData {
 /// Render a clean Wikipedia-style Obsidian Flavored Markdown card with Infobox callout.
 pub fn render_card_markdown(data: &CardRenderData) -> String {
     let is_en = data.lang == AppLanguage::En;
-    let created_str = data.created.format("%Y-%m-%d").to_string();
+    let local_created = data.created.with_timezone(&Local);
+    let created_str = local_created.format("%Y-%m-%d").to_string();
+    let created_time_str = local_created.format("%H:%M").to_string();
+    let created_at_str = local_created.format("%Y-%m-%dT%H:%M:%S").to_string();
+    let display_date = if is_en {
+        local_created.format("%Y-%m-%d %H:%M").to_string()
+    } else {
+        local_created.format("%d.%m.%Y, %H:%M").to_string()
+    };
 
     let mut out = String::new();
     out.push_str("---\n");
@@ -134,8 +142,13 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
         out.push_str(&format!("rating: {}\n", format_rating(rating)));
     }
     out.push_str(&format!("created: {created_str}\n"));
+    out.push_str(&format!("created_time: {}\n", yaml_quote(&created_time_str)));
+    out.push_str(&format!("created_at: {created_at_str}\n"));
     if let Some(updated) = data.updated {
-        out.push_str(&format!("updated: {}\n", updated.format("%Y-%m-%d")));
+        out.push_str(&format!(
+            "updated: {}\n",
+            updated.with_timezone(&Local).format("%Y-%m-%d")
+        ));
     }
     out.push_str(&format!("source_url: {}\n", yaml_quote(&data.source_url)));
     out.push_str(&format!("cover: {}\n", yaml_quote(&data.cover_rel_path)));
@@ -205,6 +218,8 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
         "> - **{lbl_status}:** {status_icon} {}\n",
         data.status
     ));
+    let lbl_date = if is_en { "Date" } else { "Дата" };
+    out.push_str(&format!("> - **{lbl_date}:** {display_date}\n"));
     if let Some(rating) = data.rating {
         out.push_str(&format!(
             "> - **{lbl_rating}:** ⭐️ {} / 10\n",
@@ -281,9 +296,9 @@ pub fn render_card_markdown(data: &CardRenderData) -> String {
 
     if !data.highlights_markdown.trim().is_empty() {
         let heading = if is_en {
-            "## Highlights & Notes"
+            "## My Highlights"
         } else {
-            "## Цитаты и заметки"
+            "## Мои отметки"
         };
         out.push_str(heading);
         out.push_str("\n\n");
@@ -433,7 +448,9 @@ pub fn parse_existing_card_sections(markdown: &str) -> ExistingCardData {
         .or_else(|| extract_section(body, "## Note"))
         .unwrap_or_default();
 
-    data.highlights_markdown = extract_section(body, "## Цитаты и заметки")
+    data.highlights_markdown = extract_section(body, "## Мои отметки")
+        .or_else(|| extract_section(body, "## Цитаты и заметки"))
+        .or_else(|| extract_section(body, "## My Highlights"))
         .or_else(|| extract_section(body, "## Highlights & Notes"))
         .unwrap_or_default();
 
@@ -456,6 +473,9 @@ pub fn parse_existing_card_sections(markdown: &str) -> ExistingCardData {
 
 fn parse_frontmatter(fm: &str, data: &mut ExistingCardData) {
     let mut current_list: Option<&str> = None;
+    let mut parsed_date: Option<NaiveDate> = None;
+    let mut parsed_time: Option<NaiveTime> = None;
+    let mut parsed_full_dt: Option<DateTime<Utc>> = None;
 
     for line in fm.lines() {
         let trimmed = line.trim();
@@ -483,11 +503,30 @@ fn parse_frontmatter(fm: &str, data: &mut ExistingCardData) {
             "type" => data.item_type = non_empty(unquote_yaml(val)),
             "status" => data.status = non_empty(unquote_yaml(val)),
             "rating" => data.rating = val.parse::<f32>().ok(),
+            "created_at" => {
+                let raw_dt = unquote_yaml(val);
+                if let Ok(dt) = DateTime::parse_from_rfc3339(&raw_dt) {
+                    parsed_full_dt = Some(dt.with_timezone(&Utc));
+                } else if let Ok(naive) = NaiveDateTime::parse_from_str(&raw_dt, "%Y-%m-%dT%H:%M:%S")
+                {
+                    let resolved = Local
+                        .from_local_datetime(&naive)
+                        .single()
+                        .map(|d| d.with_timezone(&Utc))
+                        .unwrap_or_else(|| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc));
+                    parsed_full_dt = Some(resolved);
+                }
+            }
+            "created_time" => {
+                let raw_t = unquote_yaml(val);
+                parsed_time = NaiveTime::parse_from_str(&raw_t, "%H:%M")
+                    .or_else(|_| NaiveTime::parse_from_str(&raw_t, "%H:%M:%S"))
+                    .ok();
+            }
             "created" => {
-                if let Ok(date) = chrono::NaiveDate::parse_from_str(val, "%Y-%m-%d") {
-                    data.created = date
-                        .and_hms_opt(0, 0, 0)
-                        .map(|dt| DateTime::<Utc>::from_naive_utc_and_offset(dt, Utc));
+                let raw_d = unquote_yaml(val);
+                if let Ok(date) = NaiveDate::parse_from_str(&raw_d, "%Y-%m-%d") {
+                    parsed_date = Some(date);
                 }
             }
             "source_url" => data.source_url = non_empty(unquote_yaml(val)),
@@ -510,6 +549,19 @@ fn parse_frontmatter(fm: &str, data: &mut ExistingCardData) {
             _ => {}
         }
     }
+
+    data.created = parsed_full_dt.or_else(|| {
+        let date = parsed_date?;
+        let time = parsed_time.unwrap_or_else(|| NaiveTime::from_hms_opt(0, 0, 0).unwrap());
+        let naive = NaiveDateTime::new(date, time);
+        Some(
+            Local
+                .from_local_datetime(&naive)
+                .single()
+                .map(|d| d.with_timezone(&Utc))
+                .unwrap_or_else(|| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)),
+        )
+    });
 }
 
 fn unquote_yaml(s: &str) -> String {
@@ -802,17 +854,25 @@ mod tests {
         };
 
         let md = render_card_markdown(&data);
+        assert!(md.contains("created_time: \""));
+        assert!(md.contains("created_at: "));
         assert!(md.contains("> [!info] Card"));
+        assert!(md.contains("> - **Date:** "));
         assert!(md.contains("> - **Rating:** ⭐️ 10 / 10"));
         assert!(md.contains("## Description"));
         assert!(md.contains("## My Notes"));
-        assert!(md.contains("## Highlights & Notes"));
+        assert!(md.contains("## My Highlights"));
         assert!(md.contains("Rollo Tomassi."));
         assert!(md.contains("## Related Notes"));
         assert!(md.contains("> [!quote]- Original Transcript"));
 
         let parsed = parse_existing_card_sections(&md);
         assert_eq!(parsed.rating, Some(10.0));
+        assert!(parsed.created.is_some());
+        assert_eq!(
+            parsed.created.unwrap().timestamp(),
+            data.created.timestamp()
+        );
         assert_eq!(parsed.user_notes, "Great noir.");
         assert!(parsed.highlights_markdown.contains("Key motif."));
         assert_eq!(parsed.transcripts.len(), 1);

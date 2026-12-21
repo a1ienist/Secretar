@@ -1,13 +1,10 @@
 use crate::ingest::{FlushedBurst, IncomingPart, BURST_WINDOW};
 use crate::scheduler::{
     format_card_entry_message, format_qa_message, format_saved_card_message, AppState,
-    PendingBookDownload,
 };
 use secretar_core::vault::markdown::is_completed_status;
 use secretar_core::vault::search::looks_like_vault_question;
-use secretar_core::{
-    AppLanguage, BookCandidate, CardIndexEntry, InputKind, NewQueueItem, RuntimeMode,
-};
+use secretar_core::{AppLanguage, CardIndexEntry, InputKind, NewQueueItem, RuntimeMode};
 use std::error::Error;
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
@@ -67,38 +64,12 @@ pub fn build_handler(
         .branch(Update::filter_callback_query().endpoint(callback_handler))
 }
 
-/// Returns true when the shelf stores books eligible for catalog search/download buttons.
-pub fn is_book_shelf(shelf: &str) -> bool {
-    let sl = shelf.to_lowercase();
-    sl.contains("книг") || sl.contains("book")
-}
-
-fn format_book_button_label(cand: &BookCandidate) -> String {
-    let fmt = cand.format.to_uppercase();
-    let title: String = cand.title.chars().take(24).collect();
-    let suffix = if cand.title.chars().count() > 24 { "…" } else { "" };
-    format!("📥 [{fmt}] {title}{suffix} ({})", cand.source_name)
-}
-
 /// Full interactive control panel rendered beneath every saved/opened card message.
 pub fn card_actions_keyboard(
     card_id: &str,
     status: &str,
     shelf: &str,
-    has_attachment: bool,
     lang: AppLanguage,
-) -> InlineKeyboardMarkup {
-    card_actions_with_books_keyboard(card_id, status, shelf, has_attachment, lang, &[])
-}
-
-/// Interactive control panel with optional direct 1-tap book download buttons.
-pub fn card_actions_with_books_keyboard(
-    card_id: &str,
-    status: &str,
-    shelf: &str,
-    has_attachment: bool,
-    lang: AppLanguage,
-    quick_downloads: &[(String, &BookCandidate)],
 ) -> InlineKeyboardMarkup {
     let completed = is_completed_status(status);
     let sl = shelf.to_lowercase();
@@ -124,38 +95,17 @@ pub fn card_actions_with_books_keyboard(
         AppLanguage::En => ("⭐️ Rate", "🔄 Refresh", "📂 Shelf", "🗑 Delete"),
     };
 
-    let mut rows = Vec::new();
-    if is_book_shelf(shelf) && !has_attachment {
-        if !quick_downloads.is_empty() {
-            for (dl_id, cand) in quick_downloads.iter().take(3) {
-                rows.push(vec![InlineKeyboardButton::callback(
-                    format_book_button_label(cand),
-                    format!("bkdl:{dl_id}"),
-                )]);
-            }
-        } else {
-            let find_book_label = match lang {
-                AppLanguage::Ru => "📥 Найти / скачать книгу",
-                AppLanguage::En => "📥 Find / download book",
-            };
-            rows.push(vec![InlineKeyboardButton::callback(
-                find_book_label,
-                format!("bk:{card_id}"),
-            )]);
-        }
-    }
-
-    rows.push(vec![
-        InlineKeyboardButton::callback(toggle_label, format!("tg:{card_id}")),
-        InlineKeyboardButton::callback(rate_label, format!("rt:{card_id}")),
-    ]);
-    rows.push(vec![
-        InlineKeyboardButton::callback(refresh_label, format!("rf:{card_id}")),
-        InlineKeyboardButton::callback(mv_label, format!("mv:{card_id}")),
-        InlineKeyboardButton::callback(del_label, format!("del:{card_id}")),
-    ]);
-
-    InlineKeyboardMarkup::new(rows)
+    InlineKeyboardMarkup::new(vec![
+        vec![
+            InlineKeyboardButton::callback(toggle_label, format!("tg:{card_id}")),
+            InlineKeyboardButton::callback(rate_label, format!("rt:{card_id}")),
+        ],
+        vec![
+            InlineKeyboardButton::callback(refresh_label, format!("rf:{card_id}")),
+            InlineKeyboardButton::callback(mv_label, format!("mv:{card_id}")),
+            InlineKeyboardButton::callback(del_label, format!("del:{card_id}")),
+        ],
+    ])
 }
 
 pub fn rating_picker_keyboard(card_id: &str, lang: AppLanguage) -> InlineKeyboardMarkup {
@@ -1116,13 +1066,7 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
         match state.vault.toggle_card_status(card_id, lang).await {
             Ok(updated) => {
                 let text = format_saved_card_message(&updated, false, lang);
-                let kb = card_actions_keyboard(
-                    &updated.id,
-                    &updated.status,
-                    &updated.shelf,
-                    updated.attachment_rel_path.is_some(),
-                    lang,
-                );
+                let kb = card_actions_keyboard(&updated.id, &updated.status, &updated.shelf, lang);
                 edit_message_safe(&bot, chat_id, msg_id, text, Some(kb)).await;
                 state.msg_links.record(chat_id.0, msg_id.0, &updated.id).await;
             }
@@ -1132,168 +1076,6 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
                     AppLanguage::En => format!("⚠️ Failed to toggle status: {err}"),
                 };
                 edit_message_safe(&bot, chat_id, msg_id, text, None).await;
-            }
-        }
-    } else if let Some(card_id) = data.strip_prefix("bk:") {
-        let Some(entry) = state.vault.get_card(card_id).await? else {
-            let text = match lang {
-                AppLanguage::Ru => "Карточка уже удалена.",
-                AppLanguage::En => "This card no longer exists.",
-            };
-            bot.send_message(chat_id, text).await?;
-            return Ok(());
-        };
-
-        let query = state
-            .vault
-            .card_book_search_query(&entry.id)
-            .await
-            .unwrap_or_else(|| entry.title.clone());
-        let found = state.book_catalog.search(&query, 5).await;
-        if found.is_empty() {
-            let text = match lang {
-                AppLanguage::Ru => format!(
-                    "🔎 По запросу «{}» файлы не найдены.\nПодключи свой OPDS/JSON-сервер в `[[books.sources]]` в `secretar.toml` (или в Obsidian: Настройки → Secretar Reader).",
-                    entry.title
-                ),
-                AppLanguage::En => format!(
-                    "🔎 No downloadable files found for \"{}\".\nConfigure your own OPDS/JSON server via `[[books.sources]]` in `secretar.toml` (or Obsidian: Settings → Secretar Reader).",
-                    entry.title
-                ),
-            };
-            bot.send_message(chat_id, text).await?;
-            return Ok(());
-        }
-
-        let mut rows = Vec::new();
-        {
-            let mut guard = state.pending_book_downloads.lock().await;
-            if guard.len() > 64 {
-                guard.clear();
-            }
-            for cand in found {
-                let dl_id = Uuid::new_v4().simple().to_string()[..8].to_string();
-                let label = format_book_button_label(&cand);
-                guard.insert(
-                    dl_id.clone(),
-                    PendingBookDownload {
-                        card_id: entry.id.clone(),
-                        candidate: cand,
-                    },
-                );
-                rows.push(vec![InlineKeyboardButton::callback(
-                    label,
-                    format!("bkdl:{dl_id}"),
-                )]);
-            }
-        }
-        let cancel_label = match lang {
-            AppLanguage::Ru => "↩️ Отмена",
-            AppLanguage::En => "↩️ Cancel",
-        };
-        rows.push(vec![InlineKeyboardButton::callback(
-            cancel_label,
-            format!("cancel:{card_id}"),
-        )]);
-        let _ = bot
-            .edit_message_reply_markup(chat_id, msg_id)
-            .reply_markup(InlineKeyboardMarkup::new(rows))
-            .await;
-    } else if let Some(dl_id) = data.strip_prefix("bkdl:") {
-        let pending = { state.pending_book_downloads.lock().await.remove(dl_id) };
-        let Some(pending) = pending else {
-            let text = match lang {
-                AppLanguage::Ru => "Ссылка на скачивание устарела — нажми «Найти / скачать книгу» ещё раз.",
-                AppLanguage::En => "Download button expired — tap \"Find / download book\" again.",
-            };
-            bot.send_message(chat_id, text).await?;
-            return Ok(());
-        };
-
-        let loading = match lang {
-            AppLanguage::Ru => format!("⏳ Скачиваю «{}» ({})…", pending.candidate.title, pending.candidate.source_name),
-            AppLanguage::En => format!("⏳ Downloading \"{}\" ({})…", pending.candidate.title, pending.candidate.source_name),
-        };
-        edit_message_safe(&bot, chat_id, msg_id, loading, None).await;
-
-        let dl_result = state.book_catalog.download(&pending.candidate).await;
-        match dl_result {
-            Ok(downloaded) => {
-                let desired_name = format!("{}.{}", pending.candidate.title, downloaded.ext);
-                let rel_file = state
-                    .vault
-                    .store_attachment_bytes(&downloaded.bytes, &desired_name);
-                let cover_name = downloaded.cover_bytes.as_deref().and_then(|bytes| {
-                    state
-                        .vault
-                        .store_cover_bytes(bytes, &pending.candidate.title, &downloaded.cover_ext)
-                        .ok()
-                });
-                match rel_file {
-                    Ok(rel_path) => {
-                        match state
-                            .vault
-                            .attach_file_to_card(
-                                &pending.card_id,
-                                &rel_path,
-                                cover_name.as_deref(),
-                                Some(&pending.candidate.download_url),
-                                lang,
-                            )
-                            .await
-                        {
-                            Ok(updated) => {
-                                let text = format_saved_card_message(&updated, false, lang);
-                                let kb = card_actions_keyboard(
-                                    &updated.id,
-                                    &updated.status,
-                                    &updated.shelf,
-                                    true,
-                                    lang,
-                                );
-                                edit_message_safe(&bot, chat_id, msg_id, text, Some(kb)).await;
-                                state.msg_links.record(chat_id.0, msg_id.0, &updated.id).await;
-                            }
-                            Err(err) => {
-                                let text = match lang {
-                                    AppLanguage::Ru => format!("⚠️ Файл скачан, но не прикреплён к карточке: {err}"),
-                                    AppLanguage::En => format!("⚠️ Downloaded, but failed to attach to card: {err}"),
-                                };
-                                edit_message_safe(&bot, chat_id, msg_id, text, None).await;
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        let text = match lang {
-                            AppLanguage::Ru => format!("⚠️ Не удалось сохранить файл: {err}"),
-                            AppLanguage::En => format!("⚠️ Failed to save file: {err}"),
-                        };
-                        edit_message_safe(&bot, chat_id, msg_id, text, None).await;
-                    }
-                }
-            }
-            Err(err) => {
-                if let Ok(Some(entry)) = state.vault.get_card(&pending.card_id).await {
-                    let base = format_card_entry_message(&entry, lang);
-                    let text = match lang {
-                        AppLanguage::Ru => format!("{base}\n\n⚠️ Не удалось скачать: {err}"),
-                        AppLanguage::En => format!("{base}\n\n⚠️ Download failed: {err}"),
-                    };
-                    let kb = card_actions_keyboard(
-                        &entry.id,
-                        &entry.status,
-                        &entry.shelf,
-                        entry.attachment_rel_path.is_some(),
-                        lang,
-                    );
-                    edit_message_safe(&bot, chat_id, msg_id, text, Some(kb)).await;
-                } else {
-                    let text = match lang {
-                        AppLanguage::Ru => format!("⚠️ Не удалось скачать: {err}"),
-                        AppLanguage::En => format!("⚠️ Download failed: {err}"),
-                    };
-                    edit_message_safe(&bot, chat_id, msg_id, text, None).await;
-                }
             }
         }
     } else if let Some(card_id) = data.strip_prefix("rt:") {
@@ -1312,13 +1094,7 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
         match state.vault.set_card_rating(card_id, val, lang).await {
             Ok(updated) => {
                 let text = format_saved_card_message(&updated, false, lang);
-                let kb = card_actions_keyboard(
-                    &updated.id,
-                    &updated.status,
-                    &updated.shelf,
-                    updated.attachment_rel_path.is_some(),
-                    lang,
-                );
+                let kb = card_actions_keyboard(&updated.id, &updated.status, &updated.shelf, lang);
                 edit_message_safe(&bot, chat_id, msg_id, text, Some(kb)).await;
                 state.msg_links.record(chat_id.0, msg_id.0, &updated.id).await;
             }
@@ -1334,13 +1110,7 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
         match state.pipeline.refresh_card(card_id).await {
             Ok(updated) => {
                 let text = format_saved_card_message(&updated, false, lang);
-                let kb = card_actions_keyboard(
-                    &updated.id,
-                    &updated.status,
-                    &updated.shelf,
-                    updated.attachment_rel_path.is_some(),
-                    lang,
-                );
+                let kb = card_actions_keyboard(&updated.id, &updated.status, &updated.shelf, lang);
                 edit_message_safe(&bot, chat_id, msg_id, text, Some(kb)).await;
                 state.msg_links.record(chat_id.0, msg_id.0, &updated.id).await;
             }
@@ -1356,13 +1126,7 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
         match state.vault.get_card(card_id).await? {
             Some(entry) => {
                 let text = format_card_entry_message(&entry, lang);
-                let kb = card_actions_keyboard(
-                    &entry.id,
-                    &entry.status,
-                    &entry.shelf,
-                    entry.attachment_rel_path.is_some(),
-                    lang,
-                );
+                let kb = card_actions_keyboard(&entry.id, &entry.status, &entry.shelf, lang);
                 if let Ok(sent) = bot.send_message(chat_id, text).reply_markup(kb).await {
                     state.msg_links.record(chat_id.0, sent.id.0, &entry.id).await;
                 }
@@ -1422,13 +1186,7 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
         match state.vault.move_card(card_id, &target.name).await {
             Ok(moved) => {
                 let text = format_card_entry_message(&moved, lang);
-                let kb = card_actions_keyboard(
-                    &moved.id,
-                    &moved.status,
-                    &moved.shelf,
-                    moved.attachment_rel_path.is_some(),
-                    lang,
-                );
+                let kb = card_actions_keyboard(&moved.id, &moved.status, &moved.shelf, lang);
                 edit_message_safe(&bot, chat_id, msg_id, text, Some(kb)).await;
                 state.msg_links.record(chat_id.0, msg_id.0, &moved.id).await;
             }
@@ -1458,17 +1216,17 @@ async fn callback_handler(bot: Bot, q: CallbackQuery, state: AppState) -> Handle
             }
         }
     } else if let Some(card_id) = data.strip_prefix("cancel:") {
-        let (status, shelf, has_attachment) = state
+        let (status, shelf) = state
             .vault
             .get_card(card_id)
             .await
             .ok()
             .flatten()
-            .map(|c| (c.status, c.shelf, c.attachment_rel_path.is_some()))
+            .map(|c| (c.status, c.shelf))
             .unwrap_or_default();
         let _ = bot
             .edit_message_reply_markup(chat_id, msg_id)
-            .reply_markup(card_actions_keyboard(card_id, &status, &shelf, has_attachment, lang))
+            .reply_markup(card_actions_keyboard(card_id, &status, &shelf, lang))
             .await;
     }
 

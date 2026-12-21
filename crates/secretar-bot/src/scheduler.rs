@@ -1,10 +1,10 @@
 use crate::idle::IdleDetector;
 use crate::ingest::BurstBuffer;
 use crate::msg_links::MessageCardMap;
-use crate::telegram::{card_actions_with_books_keyboard, card_list_keyboard, is_book_shelf};
+use crate::telegram::{card_actions_keyboard, card_list_keyboard};
 use secretar_core::{
-    AppLanguage, BookCandidate, BookCatalog, CardIndexEntry, ItemOutcome, QueueStore, RuntimeMode,
-    SavedCard, SecretarConfig, SecretarPipeline, VaultAnswer, VaultManager,
+    AppLanguage, CardIndexEntry, ItemOutcome, QueueStore, RuntimeMode, SavedCard, SecretarConfig,
+    SecretarPipeline, VaultAnswer, VaultManager,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,14 +14,6 @@ use teloxide::payloads::SendMessageSetters;
 use teloxide::prelude::*;
 use tokio::sync::{Mutex, Notify, RwLock};
 use tracing::{info, warn};
-use uuid::Uuid;
-
-/// Pending 1-tap book download action mapped from a short Telegram callback ID.
-#[derive(Clone)]
-pub struct PendingBookDownload {
-    pub card_id: String,
-    pub candidate: BookCandidate,
-}
 
 /// Shared runtime state passed into both the scheduler task and Telegram handlers.
 #[derive(Clone)]
@@ -35,8 +27,6 @@ pub struct AppState {
     pub msg_links: Arc<MessageCardMap>,
     pub burst_buffer: Arc<BurstBuffer>,
     pub pending_questions: Arc<Mutex<HashMap<String, String>>>,
-    pub pending_book_downloads: Arc<Mutex<HashMap<String, PendingBookDownload>>>,
-    pub book_catalog: Arc<dyn BookCatalog>,
     pub pipeline: Arc<SecretarPipeline>,
     pub queue: Arc<QueueStore>,
     pub vault: Arc<VaultManager>,
@@ -178,47 +168,7 @@ async fn notify_outcomes(state: &AppState, outcomes: Vec<ItemOutcome>, lang: App
 
         for card in outcome.saved_cards {
             let text = format_saved_card_message(&card, outcome.used_fallback, lang);
-            let has_attachment = card.attachment_rel_path.is_some();
-            let mut quick_downloads: Vec<(String, BookCandidate)> = Vec::new();
-
-            if is_book_shelf(&card.shelf) && !has_attachment {
-                let query = state
-                    .vault
-                    .card_book_search_query(&card.id)
-                    .await
-                    .unwrap_or_else(|| card.title.clone());
-                let found = state.book_catalog.search(&query, 3).await;
-                if !found.is_empty() {
-                    let mut guard = state.pending_book_downloads.lock().await;
-                    if guard.len() > 64 {
-                        guard.clear();
-                    }
-                    for cand in found {
-                        let dl_id = Uuid::new_v4().simple().to_string()[..8].to_string();
-                        guard.insert(
-                            dl_id.clone(),
-                            PendingBookDownload {
-                                card_id: card.id.clone(),
-                                candidate: cand.clone(),
-                            },
-                        );
-                        quick_downloads.push((dl_id, cand));
-                    }
-                }
-            }
-
-            let quick_refs: Vec<(String, &BookCandidate)> = quick_downloads
-                .iter()
-                .map(|(id, c)| (id.clone(), c))
-                .collect();
-            let keyboard = card_actions_with_books_keyboard(
-                &card.id,
-                &card.status,
-                &card.shelf,
-                has_attachment,
-                lang,
-                &quick_refs,
-            );
+            let keyboard = card_actions_keyboard(&card.id, &card.status, &card.shelf, lang);
             match state
                 .bot
                 .send_message(ChatId(outcome.chat_id), text)
