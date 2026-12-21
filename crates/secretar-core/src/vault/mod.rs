@@ -114,6 +114,7 @@ impl VaultManager {
         let _guard = self.lock.lock().await;
         std::fs::create_dir_all(&self.vault_path)?;
         std::fs::create_dir_all(&self.assets_dir)?;
+        std::fs::create_dir_all(self.assets_dir.join("fonts"))?;
         std::fs::create_dir_all(&self.files_dir)?;
         std::fs::create_dir_all(self.vault_path.join("Inbox"))?;
 

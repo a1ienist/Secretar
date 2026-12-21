@@ -3,20 +3,20 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const PLUGIN_ID: &str = "secretar-reader";
-pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v6 */";
+pub const PLUGIN_VERSION_MARKER: &str = "/* secretar-reader-v7 */";
 
 const PLUGIN_MANIFEST_JSON: &str = r#"{
   "id": "secretar-reader",
   "name": "Secretar Reader",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "minAppVersion": "1.9.0",
-  "description": "100% local Liquid Glass reader with text-selection quotes («Мои отметки»), universal formats (EPUB, FB2, MOBI, CBZ, DOCX, ODT, RTF, HTML, TXT/CSV/JSON), and built-in Calendar timeline.",
+  "description": "100% local Liquid Glass reader with 6+ fonts, custom assets/fonts/ loader, Bionic Reading, RSVP speed-reading, Obsidian Mobile polish, highlights («Мои отметки»), universal formats, and Calendar timeline.",
   "author": "Secretar",
   "isDesktopOnly": false
 }
 "#;
 
-const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v6 */
+const PLUGIN_STYLES_CSS: &str = r#"/* secretar-reader-v7 */
 .sr-root {
   display: flex;
   flex-direction: column;
@@ -184,7 +184,9 @@ body.theme-light .sr-icon-btn:hover {
   position: absolute;
   top: 48px;
   right: 14px;
-  width: 248px;
+  width: 288px;
+  max-height: calc(100% - 64px);
+  overflow-y: auto;
   padding: 14px;
   border-radius: 14px;
   background: var(--sg-glass-elevated, var(--background-secondary));
@@ -196,6 +198,38 @@ body.theme-light .sr-icon-btn:hover {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.sr-pop-select {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  color: var(--text-normal);
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  outline: none;
+}
+
+body.theme-light .sr-pop-select {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.sr-pop-select:focus {
+  border-color: var(--interactive-accent);
+}
+
+.sr-pop-hint {
+  font-size: 0.71rem;
+  color: var(--text-faint);
+  line-height: 1.32;
+}
+
+.sr-pop-divider {
+  height: 1px;
+  background: var(--sg-glass-border, var(--background-modifier-border));
+  opacity: 0.7;
 }
 
 .sr-popover.is-hidden {
@@ -467,6 +501,30 @@ body.theme-light .sr-toc-item:hover {
   display: none;
 }
 
+.sr-sel-bar.is-mobile-dock {
+  position: fixed;
+  left: 12px !important;
+  right: 12px !important;
+  top: auto !important;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  max-width: none;
+  z-index: 60;
+}
+
+.sr-sel-bar.is-mobile-dock .sr-sel-actions {
+  justify-content: stretch;
+}
+
+.sr-sel-bar.is-mobile-dock .sr-sel-btn {
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: 40px;
+}
+
+.sr-sel-bar.is-mobile-dock .sr-sel-note-input {
+  width: 100%;
+}
+
 .sr-sel-actions {
   display: flex;
   align-items: center;
@@ -574,6 +632,230 @@ body.theme-light .sr-sel-note-input {
 .sr-article.is-sans {
   font-family: var(--font-text);
   line-height: 1.72;
+}
+
+.sr-article.is-bionic {
+  color: var(--text-muted);
+}
+
+.sr-article.is-bionic b.sr-bio {
+  font-weight: 760;
+  color: var(--text-normal);
+}
+
+.sr-article.lh-tight {
+  line-height: 1.48;
+}
+
+.sr-article.lh-normal {
+  line-height: 1.78;
+}
+
+.sr-article.lh-airy {
+  line-height: 2.08;
+}
+
+/* =========================================================
+   RSVP Speed-Reading Overlay
+   ========================================================= */
+.sr-rsvp-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 8, 18, 0.72);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+}
+
+body.theme-light .sr-rsvp-overlay {
+  background: rgba(238, 242, 249, 0.78);
+}
+
+.sr-rsvp-overlay.is-hidden {
+  display: none;
+}
+
+.sr-rsvp-card {
+  width: min(560px, 100%);
+  border-radius: 22px;
+  padding: 22px 24px 20px;
+  background: var(--sg-glass-elevated, var(--background-secondary));
+  border: 1px solid var(--sg-glass-border-hover, var(--background-modifier-border));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sr-rsvp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sr-rsvp-title {
+  font-family: var(--font-interface);
+  font-size: 0.86rem;
+  font-weight: 680;
+  color: var(--text-normal);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sr-rsvp-counter {
+  font-family: var(--font-interface);
+  font-size: 0.76rem;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-rsvp-stage {
+  position: relative;
+  min-height: 112px;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 20px;
+  cursor: pointer;
+  overflow: hidden;
+  user-select: none;
+}
+
+body.theme-light .sr-rsvp-stage {
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.sr-rsvp-stage::before,
+.sr-rsvp-stage::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 2px;
+  height: 14px;
+  background: var(--interactive-accent, #58a6ff);
+  opacity: 0.65;
+  border-radius: 2px;
+}
+
+.sr-rsvp-stage::before {
+  top: 0;
+}
+
+.sr-rsvp-stage::after {
+  bottom: 0;
+}
+
+.sr-rsvp-word {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: baseline;
+  font-size: clamp(1.7rem, 4.4vw, 2.55rem);
+  font-weight: 620;
+  letter-spacing: 0.015em;
+  color: var(--text-normal);
+  line-height: 1.2;
+}
+
+.sr-rsvp-pre {
+  text-align: right;
+  white-space: pre;
+}
+
+.sr-rsvp-orp {
+  color: var(--interactive-accent, #58a6ff);
+  font-weight: 800;
+  text-align: center;
+}
+
+.sr-rsvp-post {
+  text-align: left;
+  white-space: pre;
+}
+
+.sr-rsvp-progress {
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+body.theme-light .sr-rsvp-progress {
+  background: rgba(15, 23, 42, 0.10);
+}
+
+.sr-rsvp-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 99px;
+  background: var(--interactive-accent, #58a6ff);
+  transition: width 90ms linear;
+}
+
+.sr-rsvp-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sr-rsvp-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sr-rsvp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 12px !important;
+  border-radius: 10px !important;
+  font-size: 0.8rem;
+  font-weight: 620;
+  color: var(--text-normal) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid var(--sg-glass-border, var(--background-modifier-border)) !important;
+  cursor: pointer;
+}
+
+.sr-rsvp-btn:hover {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.18) !important;
+}
+
+.sr-rsvp-btn.is-primary {
+  background: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.28) !important;
+  border-color: rgba(var(--sg-accent-rgb, 88, 166, 255), 0.48) !important;
+}
+
+.sr-rsvp-wpm {
+  min-width: 74px;
+  text-align: center;
+  font-family: var(--font-interface);
+  font-size: 0.82rem;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+}
+
+.sr-rsvp-hint {
+  font-family: var(--font-interface);
+  font-size: 0.72rem;
+  color: var(--text-faint);
+  text-align: center;
 }
 
 .sr-article.width-narrow {
@@ -1382,7 +1664,19 @@ body.theme-light .sr-cal-composer {
     box-shadow: 12px 0 40px rgba(0, 0, 0, 0.45);
   }
   .sr-stage {
-    padding: 26px 20px 64px;
+    padding: 24px 18px 88px;
+  }
+  .sr-icon-btn {
+    min-width: 38px;
+    min-height: 38px;
+  }
+  .sr-seg-btn {
+    min-height: 36px;
+  }
+  .sr-popover {
+    left: 10px;
+    right: 10px;
+    width: auto;
   }
   .sr-footer-nav {
     flex-direction: column;
@@ -1391,12 +1685,57 @@ body.theme-light .sr-cal-composer {
     max-width: 100%;
   }
 }
+
+@media (max-width: 640px) {
+  .sr-cal-day {
+    min-height: 54px;
+    padding: 5px;
+  }
+  .sr-rsvp-card {
+    padding: 18px 16px 16px;
+  }
+}
 "#;
 
-const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v6 */
+const PLUGIN_MAIN_JS: &str = r###"/* secretar-reader-v7 */
 "use strict";
 
-const { Plugin, FileView, ItemView, Modal, Notice, setIcon } = require("obsidian");
+const { Plugin, FileView, ItemView, Modal, Notice, Platform, setIcon } = require("obsidian");
+
+const BUILTIN_FONTS = [
+  { key: "serif", label: "Книжный", stack: 'Georgia, "Cambria", "Charter", "Times New Roman", serif' },
+  { key: "palatino", label: "Классика", stack: '"Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif' },
+  { key: "editorial", label: "Журнальный", stack: '"PT Serif", "Noto Serif", Cambria, Georgia, serif' },
+  { key: "sans", label: "Современный", stack: 'var(--font-text), Inter, Roboto, "Segoe UI", sans-serif' },
+  { key: "legible", label: "Чёткий", stack: '"Atkinson Hyperlegible", Verdana, "Segoe UI", Tahoma, sans-serif' },
+  { key: "mono", label: "Моно", stack: 'var(--font-monospace), "JetBrains Mono", Consolas, monospace' },
+];
+
+const CUSTOM_FONT_EXTS = new Set(["ttf", "otf", "woff", "woff2"]);
+
+const LINE_HEIGHT_PRESETS = {
+  tight: { label: "Плотно", value: 1.48 },
+  normal: { label: "Обычно", value: 1.78 },
+  airy: { label: "Свободно", value: 2.08 },
+};
+
+function isMobileRuntime() {
+  return Boolean(Platform && Platform.isMobile);
+}
+
+function getFontStack(fontKey, customFonts) {
+  const key = String(fontKey || "serif");
+  if (key.startsWith("custom:")) {
+    const family = key.slice(7);
+    if (family) return '"' + family.replace(/"/g, "") + '", Georgia, serif';
+  }
+  if (Array.isArray(customFonts)) {
+    const foundCustom = customFonts.find((f) => f.value === key);
+    if (foundCustom) return '"' + foundCustom.family.replace(/"/g, "") + '", Georgia, serif';
+  }
+  const preset = BUILTIN_FONTS.find((f) => f.key === key);
+  return preset ? preset.stack : BUILTIN_FONTS[0].stack;
+}
 
 const PLUGIN_ID = "secretar-reader";
 const VIEW_TYPE = "secretar-reader-view";
@@ -2326,8 +2665,14 @@ class SecretarReaderView extends FileView {
     this.keyHandler = null;
     this.outsideClickHandler = null;
     this.mouseUpHandler = null;
+    this.touchEndHandler = null;
     this.selectionChangeHandler = null;
     this.selTimer = null;
+    this.rsvpOverlayEl = null;
+    this.rsvpTimer = null;
+    this.rsvpPlaying = false;
+    this.rsvpWords = [];
+    this.rsvpIdx = 0;
   }
 
   getViewType() {
@@ -2408,18 +2753,44 @@ class SecretarReaderView extends FileView {
       const empty = box.createDiv({ cls: "sr-empty-state" });
       empty.createEl("h3", { text: "Не удалось открыть файл" });
       empty.createEl("p", { text: String(err && err.message ? err.message : err) });
-      const openBtn = empty.createEl("button", { cls: "sr-nav-card", text: "Открыть системной программой" });
-      openBtn.addEventListener("click", () => this.app.openWithDefaultApp(file.path));
+      if (!isMobileRuntime() && typeof this.app.openWithDefaultApp === "function") {
+        const openBtn = empty.createEl("button", { cls: "sr-nav-card", text: "Открыть системной программой" });
+        openBtn.addEventListener("click", () => this.app.openWithDefaultApp(file.path));
+      }
       return;
     }
 
     if (this.chapterIdx >= this.book.chapters.length) this.chapterIdx = 0;
-    this.tocVisible = this.book.chapters.length > 1 || this.plugin.getHighlights(file.path).length > 0;
+    this.tocVisible = !isMobileRuntime() && (this.book.chapters.length > 1 || this.plugin.getHighlights(file.path).length > 0);
+    await this.plugin.loadCustomVaultFonts();
     this.buildUi();
     await this.renderCurrentChapter(saved ? saved.scroll || 0 : 0, null);
 
     this.keyHandler = (ev) => {
       if (!this.contentEl.isShown()) return;
+      if (this.rsvpOverlayEl && !this.rsvpOverlayEl.hasClass("is-hidden")) {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          this.closeRsvpOverlay();
+          return;
+        }
+        if (ev.key === " ") {
+          ev.preventDefault();
+          this.toggleRsvpPlay();
+          return;
+        }
+        if (ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          this.stepRsvp(-15);
+          return;
+        }
+        if (ev.key === "ArrowRight") {
+          ev.preventDefault();
+          this.stepRsvp(15);
+          return;
+        }
+        return;
+      }
       if (ev.key === "Escape") {
         if (this.popoverOpen) this.togglePopover(false);
         if (this.searchOpen) this.toggleSearch(false);
@@ -2428,7 +2799,7 @@ class SecretarReaderView extends FileView {
       }
       if (this.isEditingTxt) return;
       const tag = (ev.target && ev.target.tagName) || "";
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (this.book && this.book.chapters.length > 1) {
         if (ev.key === "ArrowLeft" && this.chapterIdx > 0) {
           ev.preventDefault();
@@ -2462,6 +2833,12 @@ class SecretarReaderView extends FileView {
     };
     document.addEventListener("mouseup", this.mouseUpHandler);
 
+    this.touchEndHandler = (ev) => {
+      if (this.selBarEl && this.selBarEl.contains(ev.target)) return;
+      setTimeout(() => this.handleSelectionChange(), 160);
+    };
+    document.addEventListener("touchend", this.touchEndHandler);
+
     this.selectionChangeHandler = () => {
       if (this.selTimer) clearTimeout(this.selTimer);
       this.selTimer = setTimeout(() => {
@@ -2475,6 +2852,7 @@ class SecretarReaderView extends FileView {
   }
 
   cleanupListeners() {
+    this.stopRsvpTimer();
     if (this.selTimer) {
       clearTimeout(this.selTimer);
       this.selTimer = null;
@@ -2491,6 +2869,10 @@ class SecretarReaderView extends FileView {
       document.removeEventListener("mouseup", this.mouseUpHandler);
       this.mouseUpHandler = null;
     }
+    if (this.touchEndHandler) {
+      document.removeEventListener("touchend", this.touchEndHandler);
+      this.touchEndHandler = null;
+    }
     if (this.selectionChangeHandler) {
       document.removeEventListener("selectionchange", this.selectionChangeHandler);
       this.selectionChangeHandler = null;
@@ -2498,6 +2880,7 @@ class SecretarReaderView extends FileView {
   }
 
   async onUnloadFile(file) {
+    this.closeRsvpOverlay();
     this.cleanupListeners();
     this.revokeUrls();
     this.contentEl.empty();
@@ -2549,14 +2932,27 @@ class SecretarReaderView extends FileView {
       this.saveBtn.style.display = "none";
     }
 
+    this.bionicBtn = this.makeIconBtn(right, "zap", "Бионическое чтение", () => {
+      this.plugin.data.bionicReading = !this.plugin.data.bionicReading;
+      this.plugin.saveSettings();
+      this.syncBionicUi();
+    });
+    this.bionicBtn.toggleClass("is-active", Boolean(this.plugin.data.bionicReading));
+
+    this.rsvpBtn = this.makeIconBtn(right, "gauge", "Скорочтение (RSVP)", () => {
+      this.openRsvpOverlay();
+    });
+
     this.aaBtn = right.createEl("button", { cls: "sr-icon-btn" });
-    this.aaBtn.setAttribute("title", "Оформление текста");
+    this.aaBtn.setAttribute("title", "Оформление текста и шрифты");
     this.aaBtn.createSpan({ cls: "sr-aa-label", text: "Aa" });
     this.aaBtn.addEventListener("click", () => this.togglePopover(!this.popoverOpen));
 
-    this.makeIconBtn(right, "external-link", "Открыть в системе", () => {
-      if (this.file) this.app.openWithDefaultApp(this.file.path);
-    });
+    if (!isMobileRuntime() && typeof this.app.openWithDefaultApp === "function") {
+      this.makeIconBtn(right, "external-link", "Открыть в системе", () => {
+        if (this.file) this.app.openWithDefaultApp(this.file.path);
+      });
+    }
 
     const progTrack = bar.createDiv({ cls: "sr-progress-track" });
     this.progressFillEl = progTrack.createDiv({ cls: "sr-progress-fill" });
@@ -2689,6 +3085,13 @@ class SecretarReaderView extends FileView {
   }
 
   positionPopover(relX, relY, width) {
+    const mobileDock = isMobileRuntime() || this.contentEl.clientWidth <= 780;
+    this.selBarEl.toggleClass("is-mobile-dock", mobileDock);
+    if (mobileDock) {
+      this.selBarEl.style.left = "";
+      this.selBarEl.style.top = "";
+      return;
+    }
     const barW = 290;
     const maxLeft = Math.max(12, this.contentEl.clientWidth - barW - 12);
     const left = Math.max(12, Math.min(maxLeft, relX + (width / 2) - 100));
@@ -2901,18 +3304,35 @@ class SecretarReaderView extends FileView {
 
     const fontRow = this.popoverEl.createDiv({ cls: "sr-pop-row" });
     fontRow.createDiv({ cls: "sr-pop-label", text: "Шрифт" });
-    const fontSeg = fontRow.createDiv({ cls: "sr-seg" });
-    const serifBtn = fontSeg.createEl("button", { cls: "sr-seg-btn", text: "Книжный" });
-    const sansBtn = fontSeg.createEl("button", { cls: "sr-seg-btn", text: "Без засечек" });
-
+    const fontSelect = fontRow.createEl("select", { cls: "sr-pop-select" });
+    BUILTIN_FONTS.forEach((f) => {
+      const opt = fontSelect.createEl("option", { text: f.label });
+      opt.value = f.key;
+    });
+    const customFonts = this.plugin.customFonts || [];
+    if (customFonts.length > 0) {
+      const grp = fontSelect.createEl("optgroup");
+      grp.label = "Свои шрифты (assets/fonts)";
+      customFonts.forEach((cf) => {
+        const opt = grp.createEl("option", { text: cf.label });
+        opt.value = cf.value;
+      });
+    }
     const syncFont = () => {
-      const isSans = this.plugin.data.fontFamily === "sans";
-      serifBtn.toggleClass("is-active", !isSans);
-      sansBtn.toggleClass("is-active", isSans);
-      if (this.articleEl) this.articleEl.toggleClass("is-sans", isSans);
+      const cur = this.plugin.data.fontFamily || "serif";
+      fontSelect.value = cur;
+      if (fontSelect.value !== cur) fontSelect.value = "serif";
+      if (this.articleEl) {
+        this.articleEl.style.fontFamily = getFontStack(cur, this.plugin.customFonts);
+        this.articleEl.toggleClass("is-sans", cur === "sans" || cur === "legible");
+      }
     };
-    serifBtn.addEventListener("click", () => { this.plugin.data.fontFamily = "serif"; this.plugin.saveSettings(); syncFont(); });
-    sansBtn.addEventListener("click", () => { this.plugin.data.fontFamily = "sans"; this.plugin.saveSettings(); syncFont(); });
+    fontSelect.addEventListener("change", () => {
+      this.plugin.data.fontFamily = fontSelect.value;
+      this.plugin.saveSettings();
+      syncFont();
+    });
+    fontRow.createDiv({ cls: "sr-pop-hint", text: "Свои шрифты: assets/fonts/ (.ttf, .otf, .woff, .woff2)" });
     syncFont();
 
     const sizeRow = this.popoverEl.createDiv({ cls: "sr-pop-row" });
@@ -2931,6 +3351,30 @@ class SecretarReaderView extends FileView {
     minusBtn.addEventListener("click", () => { this.plugin.data.fontSize = Math.max(14, (this.plugin.data.fontSize || 19) - 1); this.plugin.saveSettings(); syncSize(); });
     plusBtn.addEventListener("click", () => { this.plugin.data.fontSize = Math.min(28, (this.plugin.data.fontSize || 19) + 1); this.plugin.saveSettings(); syncSize(); });
     syncSize();
+
+    const lhRow = this.popoverEl.createDiv({ cls: "sr-pop-row" });
+    lhRow.createDiv({ cls: "sr-pop-label", text: "Межстрочный интервал" });
+    const lhSeg = lhRow.createDiv({ cls: "sr-seg" });
+    const lhBtns = Object.entries(LINE_HEIGHT_PRESETS).map(([key, info]) => {
+      const b = lhSeg.createEl("button", { cls: "sr-seg-btn", text: info.label });
+      b.addEventListener("click", () => {
+        this.plugin.data.lineHeight = key;
+        this.plugin.saveSettings();
+        syncLineHeight();
+      });
+      return { key, el: b };
+    });
+    const syncLineHeight = () => {
+      const cur = this.plugin.data.lineHeight || "normal";
+      const preset = LINE_HEIGHT_PRESETS[cur] || LINE_HEIGHT_PRESETS.normal;
+      lhBtns.forEach((b) => b.el.toggleClass("is-active", b.key === cur));
+      if (this.articleEl) {
+        this.articleEl.removeClass("lh-tight", "lh-normal", "lh-airy");
+        this.articleEl.addClass("lh-" + cur);
+        this.articleEl.style.lineHeight = String(preset.value);
+      }
+    };
+    syncLineHeight();
 
     const widthRow = this.popoverEl.createDiv({ cls: "sr-pop-row" });
     widthRow.createDiv({ cls: "sr-pop-label", text: "Ширина" });
@@ -2953,6 +3397,261 @@ class SecretarReaderView extends FileView {
       }
     };
     syncWidth();
+
+    this.popoverEl.createDiv({ cls: "sr-pop-divider" });
+
+    const speedRow = this.popoverEl.createDiv({ cls: "sr-pop-row" });
+    speedRow.createDiv({ cls: "sr-pop-label", text: "Скорочтение" });
+    const bionicBtn = speedRow.createEl("button", { cls: "sr-rsvp-btn" });
+    this.popBionicBtn = bionicBtn;
+    const syncBionicLabel = () => {
+      const on = Boolean(this.plugin.data.bionicReading);
+      bionicBtn.toggleClass("is-primary", on);
+      bionicBtn.setText(on ? "Бионическое чтение: Вкл" : "Бионическое чтение: Выкл");
+    };
+    bionicBtn.addEventListener("click", () => {
+      this.plugin.data.bionicReading = !this.plugin.data.bionicReading;
+      this.plugin.saveSettings();
+      this.syncBionicUi();
+      syncBionicLabel();
+    });
+    syncBionicLabel();
+
+    const rsvpOpenBtn = speedRow.createEl("button", { cls: "sr-rsvp-btn is-primary", text: "Открыть RSVP-режим (" + (this.plugin.data.rsvpWpm || 320) + " сл/мин)" });
+    rsvpOpenBtn.addEventListener("click", () => {
+      this.togglePopover(false);
+      this.openRsvpOverlay();
+    });
+  }
+
+  syncBionicUi() {
+    const on = Boolean(this.plugin.data.bionicReading);
+    if (this.bionicBtn) this.bionicBtn.toggleClass("is-active", on);
+    if (this.popBionicBtn) {
+      this.popBionicBtn.toggleClass("is-primary", on);
+      this.popBionicBtn.setText(on ? "Бионическое чтение: Вкл" : "Бионическое чтение: Выкл");
+    }
+    if (!this.articleEl) return;
+    if (on) {
+      this.applyBionicReading(this.articleEl);
+    } else {
+      this.clearBionicReading(this.articleEl);
+    }
+  }
+
+  clearBionicReading(root) {
+    if (!root) return;
+    root.removeClass("is-bionic");
+    root.querySelectorAll("b.sr-bio").forEach((el) => {
+      const parent = el.parentNode;
+      if (!parent) return;
+      parent.replaceChild(document.createTextNode(el.textContent || ""), el);
+      parent.normalize();
+    });
+  }
+
+  applyBionicReading(root) {
+    if (!root) return;
+    this.clearBionicReading(root);
+    root.addClass("is-bionic");
+    const wordRe = /[A-Za-zА-Яа-яЁё0-9]+/g;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest("pre, code, script, style, .sr-marks-footnote, .sr-footer-nav, .sr-book-meta, b.sr-bio")) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const nodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) nodes.push(cur);
+
+    for (const tn of nodes) {
+      const text = tn.nodeValue;
+      wordRe.lastIndex = 0;
+      let match;
+      let lastIdx = 0;
+      let touched = false;
+      const frag = document.createDocumentFragment();
+      while ((match = wordRe.exec(text)) !== null) {
+        const word = match[0];
+        if (word.length < 2 || !/[A-Za-zА-Яа-яЁё]/.test(word)) continue;
+        touched = true;
+        if (match.index > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+        const boldLen = Math.min(6, Math.max(1, Math.ceil(word.length * 0.45)));
+        const b = document.createElement("b");
+        b.className = "sr-bio";
+        b.textContent = word.slice(0, boldLen);
+        frag.appendChild(b);
+        if (boldLen < word.length) frag.appendChild(document.createTextNode(word.slice(boldLen)));
+        lastIdx = match.index + word.length;
+      }
+      if (touched) {
+        if (lastIdx < text.length) frag.appendChild(document.createTextNode(text.slice(lastIdx)));
+        tn.parentNode?.replaceChild(frag, tn);
+      }
+    }
+  }
+
+  extractRsvpWords() {
+    if (!this.articleEl) return [];
+    const clone = this.articleEl.cloneNode(true);
+    clone.querySelectorAll(".sr-marks-footnote, .sr-footer-nav, script, style").forEach((el) => el.remove());
+    const text = (clone.textContent || "").replace(/\s+/g, " ").trim();
+    return text ? text.split(" ").filter(Boolean) : [];
+  }
+
+  rsvpPivotIndex(word) {
+    const core = String(word || "").replace(/^[^\p{L}\p{N}]+/u, "");
+    const lead = word.length - core.length;
+    const len = core.replace(/[^\p{L}\p{N}]+$/u, "").length || word.length;
+    const offset = len <= 1 ? 0 : len <= 5 ? 1 : len <= 9 ? 2 : len <= 13 ? 3 : 4;
+    return Math.min(word.length - 1, lead + offset);
+  }
+
+  rsvpDelayMs(word) {
+    const wpm = Math.max(150, Math.min(750, this.plugin.data.rsvpWpm || 320));
+    const base = 60000 / wpm;
+    if (/[.!?…]$/.test(word)) return base * 2.1;
+    if (/[,;:—–-]$/.test(word)) return base * 1.5;
+    if (word.length > 10) return base * 1.25;
+    return base;
+  }
+
+  stopRsvpTimer() {
+    this.rsvpPlaying = false;
+    if (this.rsvpTimer) {
+      clearTimeout(this.rsvpTimer);
+      this.rsvpTimer = null;
+    }
+    if (this.rsvpPlayBtn) this.rsvpPlayBtn.setText("▶ Пуск");
+  }
+
+  closeRsvpOverlay() {
+    this.stopRsvpTimer();
+    if (this.rsvpOverlayEl) {
+      this.rsvpOverlayEl.remove();
+      this.rsvpOverlayEl = null;
+    }
+    this.rsvpPlayBtn = null;
+    this.rsvpWordPre = null;
+    this.rsvpWordOrp = null;
+    this.rsvpWordPost = null;
+    this.rsvpCounterEl = null;
+    this.rsvpProgFillEl = null;
+    this.rsvpWpmEl = null;
+  }
+
+  renderRsvpWord() {
+    if (!this.rsvpWordOrp || !this.rsvpWords.length) return;
+    const idx = Math.max(0, Math.min(this.rsvpWords.length - 1, this.rsvpIdx));
+    this.rsvpIdx = idx;
+    const word = this.rsvpWords[idx];
+    const pivot = this.rsvpPivotIndex(word);
+    this.rsvpWordPre.setText(word.slice(0, pivot));
+    this.rsvpWordOrp.setText(word.charAt(pivot));
+    this.rsvpWordPost.setText(word.slice(pivot + 1));
+    if (this.rsvpCounterEl) this.rsvpCounterEl.setText((idx + 1) + " / " + this.rsvpWords.length);
+    if (this.rsvpProgFillEl) {
+      this.rsvpProgFillEl.style.width = Math.round(((idx + 1) / this.rsvpWords.length) * 100) + "%";
+    }
+  }
+
+  scheduleRsvpTick() {
+    if (!this.rsvpPlaying) return;
+    if (this.rsvpIdx >= this.rsvpWords.length - 1) {
+      this.stopRsvpTimer();
+      return;
+    }
+    const delay = this.rsvpDelayMs(this.rsvpWords[this.rsvpIdx] || "");
+    this.rsvpTimer = setTimeout(() => {
+      if (!this.rsvpPlaying) return;
+      this.rsvpIdx += 1;
+      this.renderRsvpWord();
+      this.scheduleRsvpTick();
+    }, delay);
+  }
+
+  toggleRsvpPlay() {
+    if (this.rsvpPlaying) {
+      this.stopRsvpTimer();
+      return;
+    }
+    if (!this.rsvpWords.length) return;
+    if (this.rsvpIdx >= this.rsvpWords.length - 1) this.rsvpIdx = 0;
+    this.rsvpPlaying = true;
+    if (this.rsvpPlayBtn) this.rsvpPlayBtn.setText("⏸ Пауза");
+    this.renderRsvpWord();
+    this.scheduleRsvpTick();
+  }
+
+  stepRsvp(delta) {
+    if (!this.rsvpWords.length) return;
+    this.rsvpIdx = Math.max(0, Math.min(this.rsvpWords.length - 1, this.rsvpIdx + delta));
+    this.renderRsvpWord();
+  }
+
+  openRsvpOverlay() {
+    this.closeRsvpOverlay();
+    this.rsvpWords = this.extractRsvpWords();
+    if (!this.rsvpWords.length) {
+      new Notice("В этой главе нет текста для скорочтения.");
+      return;
+    }
+    this.rsvpIdx = 0;
+
+    const overlay = document.body.createDiv({ cls: "sr-rsvp-overlay" });
+    this.rsvpOverlayEl = overlay;
+    overlay.addEventListener("click", (ev) => {
+      if (ev.target === overlay) this.closeRsvpOverlay();
+    });
+
+    const card = overlay.createDiv({ cls: "sr-rsvp-card" });
+    const head = card.createDiv({ cls: "sr-rsvp-head" });
+    const ch = this.book && this.book.chapters[this.chapterIdx];
+    head.createDiv({ cls: "sr-rsvp-title", text: (ch ? ch.label : (this.book && this.book.title)) || "Скорочтение" });
+    this.rsvpCounterEl = head.createDiv({ cls: "sr-rsvp-counter" });
+    const closeBtn = head.createEl("button", { cls: "sr-rsvp-btn", text: "✕" });
+    closeBtn.addEventListener("click", () => this.closeRsvpOverlay());
+
+    const stage = card.createDiv({ cls: "sr-rsvp-stage" });
+    stage.addEventListener("click", () => this.toggleRsvpPlay());
+    const wordEl = stage.createDiv({ cls: "sr-rsvp-word" });
+    this.rsvpWordPre = wordEl.createSpan({ cls: "sr-rsvp-pre" });
+    this.rsvpWordOrp = wordEl.createSpan({ cls: "sr-rsvp-orp" });
+    this.rsvpWordPost = wordEl.createSpan({ cls: "sr-rsvp-post" });
+
+    const prog = card.createDiv({ cls: "sr-rsvp-progress" });
+    this.rsvpProgFillEl = prog.createDiv({ cls: "sr-rsvp-progress-fill" });
+
+    const controls = card.createDiv({ cls: "sr-rsvp-controls" });
+    const navGrp = controls.createDiv({ cls: "sr-rsvp-group" });
+    const backBtn = navGrp.createEl("button", { cls: "sr-rsvp-btn", text: "◀ −15" });
+    backBtn.addEventListener("click", () => this.stepRsvp(-15));
+    this.rsvpPlayBtn = navGrp.createEl("button", { cls: "sr-rsvp-btn is-primary", text: "▶ Пуск" });
+    this.rsvpPlayBtn.addEventListener("click", () => this.toggleRsvpPlay());
+    const fwdBtn = navGrp.createEl("button", { cls: "sr-rsvp-btn", text: "+15 ▶" });
+    fwdBtn.addEventListener("click", () => this.stepRsvp(15));
+
+    const speedGrp = controls.createDiv({ cls: "sr-rsvp-group" });
+    const slowBtn = speedGrp.createEl("button", { cls: "sr-rsvp-btn", text: "−25" });
+    this.rsvpWpmEl = speedGrp.createDiv({ cls: "sr-rsvp-wpm" });
+    const fastBtn = speedGrp.createEl("button", { cls: "sr-rsvp-btn", text: "+25" });
+    const syncWpm = () => {
+      const wpm = Math.max(150, Math.min(750, this.plugin.data.rsvpWpm || 320));
+      this.plugin.data.rsvpWpm = wpm;
+      this.rsvpWpmEl.setText(wpm + " WPM");
+    };
+    slowBtn.addEventListener("click", () => { this.plugin.data.rsvpWpm = Math.max(150, (this.plugin.data.rsvpWpm || 320) - 25); this.plugin.saveSettings(); syncWpm(); });
+    fastBtn.addEventListener("click", () => { this.plugin.data.rsvpWpm = Math.min(750, (this.plugin.data.rsvpWpm || 320) + 25); this.plugin.saveSettings(); syncWpm(); });
+    syncWpm();
+
+    card.createDiv({ cls: "sr-rsvp-hint", text: "Пробел или тап — пауза/пуск · ←/→ — шаг ±15 слов · Esc — закрыть" });
+    this.renderRsvpWord();
   }
 
   togglePopover(open) {
@@ -3032,9 +3731,15 @@ class SecretarReaderView extends FileView {
     if (!this.articleEl) return;
     const sz = this.plugin.data.fontSize || 19;
     const width = this.plugin.data.width || "normal";
-    const isSans = this.plugin.data.fontFamily === "sans";
+    const fontKey = this.plugin.data.fontFamily || "serif";
+    const lhKey = this.plugin.data.lineHeight || "normal";
+    const lhPreset = LINE_HEIGHT_PRESETS[lhKey] || LINE_HEIGHT_PRESETS.normal;
     this.articleEl.style.fontSize = sz + "px";
-    this.articleEl.toggleClass("is-sans", isSans);
+    this.articleEl.style.fontFamily = getFontStack(fontKey, this.plugin.customFonts);
+    this.articleEl.style.lineHeight = String(lhPreset.value);
+    this.articleEl.toggleClass("is-sans", fontKey === "sans" || fontKey === "legible");
+    this.articleEl.removeClass("lh-tight", "lh-normal", "lh-airy");
+    this.articleEl.addClass("lh-" + lhKey);
     this.articleEl.removeClass("width-narrow", "width-normal", "width-wide");
     this.articleEl.addClass("width-" + width);
   }
@@ -3100,6 +3805,7 @@ class SecretarReaderView extends FileView {
   }
 
   async renderCurrentChapter(restoreScroll, anchorId) {
+    this.closeRsvpOverlay();
     this.hideSelectionBar();
     this.revokeUrls();
     this.stageEl.empty();
@@ -3201,6 +3907,9 @@ class SecretarReaderView extends FileView {
 
     this.applySavedHighlights();
     this.renderMarksFootnote();
+    if (this.plugin.data.bionicReading) {
+      this.applyBionicReading(this.articleEl);
+    }
 
     if (total > 1) {
       const nav = this.articleEl.createDiv({ cls: "sr-footer-nav" });
@@ -3851,17 +4560,23 @@ class SecretarCalendarView extends ItemView {
 
 class SecretarReaderPlugin extends Plugin {
   async onload() {
+    this.customFonts = [];
+    this.loadedFontPaths = new Set();
     this.data = Object.assign(
       {
         fontSize: 19,
         fontFamily: "serif",
+        lineHeight: "normal",
         width: "normal",
+        bionicReading: false,
+        rsvpWpm: 320,
         progress: {},
         highlights: {},
       },
       (await this.loadData()) || {}
     );
     if (!this.data.highlights) this.data.highlights = {};
+    await this.loadCustomVaultFonts();
 
     this.registerView(VIEW_TYPE, (leaf) => new SecretarReaderView(leaf, this));
     this.registerView(VIEW_TYPE_CALENDAR, (leaf) => new SecretarCalendarView(leaf, this));
@@ -3904,6 +4619,37 @@ class SecretarReaderPlugin extends Plugin {
         this.openCalendarView();
       }
     });
+  }
+
+  async loadCustomVaultFonts() {
+    if (!this.app || !this.app.vault || !this.app.vault.adapter) return this.customFonts || [];
+    const adapter = this.app.vault.adapter;
+    try {
+      const exists = await adapter.exists("assets/fonts");
+      if (!exists) return this.customFonts || [];
+      const listing = await adapter.list("assets/fonts");
+      const files = (listing && listing.files) ? listing.files.slice().sort() : [];
+      for (const filePath of files) {
+        if (this.loadedFontPaths.has(filePath)) continue;
+        const name = filePath.split("/").pop() || "";
+        const dot = name.lastIndexOf(".");
+        if (dot <= 0) continue;
+        const ext = name.slice(dot + 1).toLowerCase();
+        if (!CUSTOM_FONT_EXTS.has(ext)) continue;
+        const label = name.slice(0, dot).replace(/[_-]+/g, " ").trim() || name;
+        const idx = this.customFonts.length;
+        const family = "SecretarFont_" + idx;
+        try {
+          const ab = await adapter.readBinary(filePath);
+          const ff = new FontFace(family, ab);
+          await ff.load();
+          document.fonts.add(ff);
+          this.customFonts.push({ value: "custom:" + family, label, family, path: filePath });
+          this.loadedFontPaths.add(filePath);
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return this.customFonts;
   }
 
   async openCalendarView() {
@@ -4041,14 +4787,16 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(pdir.join("manifest.json")).unwrap())
                 .unwrap();
         assert_eq!(manifest["id"].as_str(), Some(PLUGIN_ID));
-        assert_eq!(manifest["version"].as_str(), Some("1.5.0"));
+        assert_eq!(manifest["version"].as_str(), Some("1.6.0"));
 
         let styles_css = std::fs::read_to_string(pdir.join("styles.css")).unwrap();
-        assert!(styles_css.starts_with("/* secretar-reader-v6 */"));
+        assert!(styles_css.starts_with("/* secretar-reader-v7 */"));
         assert!(styles_css.contains("user-select: text !important"));
+        assert!(styles_css.contains("is-mobile-dock"));
+        assert!(styles_css.contains("sr-rsvp-overlay"));
 
         let main_js = std::fs::read_to_string(pdir.join("main.js")).unwrap();
-        assert!(main_js.starts_with("/* secretar-reader-v6 */"));
+        assert!(main_js.starts_with("/* secretar-reader-v7 */"));
         assert!(main_js.starts_with(PLUGIN_VERSION_MARKER));
         assert!(main_js.contains("parseMobi"));
         assert!(main_js.contains("parseRtf"));
@@ -4057,6 +4805,11 @@ mod tests {
         assert!(main_js.contains("renderMarksFootnote"));
         assert!(main_js.contains("SecretarCalendarView"));
         assert!(main_js.contains("Мои отметки"));
+        assert!(main_js.contains("applyBionicReading"));
+        assert!(main_js.contains("openRsvpOverlay"));
+        assert!(main_js.contains("loadCustomVaultFonts"));
+        assert!(main_js.contains("is-mobile-dock"));
+        assert!(main_js.contains("Platform"));
         assert!(!main_js.contains("gutendex.com"));
         assert!(!main_js.contains("openlibrary.org"));
         assert!(!main_js.contains("searchOpdsSource"));
